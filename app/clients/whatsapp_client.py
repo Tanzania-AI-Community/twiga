@@ -80,13 +80,12 @@ class WhatsAppClient:
             trust_env=not settings.mock_whatsapp,
         )
 
-    async def _require_mock_destination(self, request: httpx.Request) -> None:
+    def _is_mock_origin(self, url: httpx.URL) -> bool:
         mock = httpx.URL(self.url)
-        if (request.url.scheme, request.url.host, request.url.port) != (
-            mock.scheme,
-            mock.host,
-            mock.port,
-        ):
+        return (url.scheme, url.host, url.port) == (mock.scheme, mock.host, mock.port)
+
+    async def _require_mock_destination(self, request: httpx.Request) -> None:
+        if not self._is_mock_origin(request.url):
             raise MockRoutingError(
                 f"Mock WhatsApp blocked a request to {request.url.host}",
                 request=request,
@@ -97,7 +96,7 @@ class WhatsAppClient:
 
     async def download_image(self, media_id: str) -> DownloadedImage:
         """Resolve a Meta media ID and stream its bytes, with one transient retry."""
-        if settings.mock_whatsapp or not media_id.isascii() or not media_id.isdigit():
+        if not media_id.isascii() or not media_id.isdigit():
             raise ImageInputError()
         with private_media_logging():
             for attempt in range(2):
@@ -122,11 +121,11 @@ class WhatsAppClient:
         raise ImageInputError()
 
     async def _get_image_download_info(self, media_id: str) -> tuple[httpx.URL, str]:
-        metadata_url = (
-            f"https://graph.facebook.com/{settings.meta_api_version}/{media_id}"
-        )
         response = await self.client.get(
-            metadata_url, headers=self.headers, follow_redirects=False, timeout=30
+            self.media_url(media_id),
+            headers=self.headers,
+            follow_redirects=False,
+            timeout=30,
         )
         response.raise_for_status()
         metadata = response.json()
@@ -139,9 +138,13 @@ class WhatsAppClient:
             raise ImageInputError("image_invalid")
         return self._validate_image_download_url(metadata["url"]), mime_type
 
-    @staticmethod
-    def _validate_image_download_url(value: str) -> httpx.URL:
+    def _validate_image_download_url(self, value: str) -> httpx.URL:
         url = httpx.URL(value)
+        if settings.mock_whatsapp:
+            # The simulator serves downloads from its own local origin.
+            if url.userinfo or not self._is_mock_origin(url):
+                raise ImageInputError()
+            return url
         if url.scheme != "https" or url.userinfo or url.port not in (None, 443):
             raise ImageInputError()
         # Only send the access token to Meta's media hosts.
@@ -170,8 +173,7 @@ class WhatsAppClient:
         """Download inbound WhatsApp media after resolving its temporary URL."""
         auth_headers = {"Authorization": self.headers["Authorization"]}
         metadata_response = await self.client.get(
-            f"https://graph.facebook.com/{self.api_version}/{media_id}",
-            headers=auth_headers,
+            self.media_url(media_id), headers=auth_headers
         )
         metadata_response.raise_for_status()
         metadata = metadata_response.json()

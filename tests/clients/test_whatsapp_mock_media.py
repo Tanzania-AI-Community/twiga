@@ -1,9 +1,11 @@
 import json
 from functools import partial
+from io import BytesIO
 
 import httpx
 import pytest
 from cryptography.fernet import Fernet
+from PIL import Image
 from pydantic import SecretStr
 
 import app.clients.whatsapp_client as whatsapp_module
@@ -15,8 +17,10 @@ from app.clients.whatsapp_client import (
 )
 from app.config import settings
 from app.database.models import User
+from app.models.image_models import ImageInputError
 
 MOCK_API = "http://127.0.0.1:3100/api/whatsapp"
+MEDIA_ID = "1000000000000001"
 
 
 def use_mock(monkeypatch, receive, enabled=True):
@@ -152,6 +156,7 @@ async def test_production_media_routing_is_unchanged(monkeypatch, tmp_path):
     image.write_bytes(b"png")
 
     assert client.client.event_hooks["request"] == []
+    assert client.media_url(MEDIA_ID) == f"https://graph.facebook.com/v22.0/{MEDIA_ID}"
     assert await client.send_image_message("1", str(image), ImageType.PNG)
 
     assert [(r.method, str(r.url)) for r in requests] == [
@@ -192,3 +197,90 @@ async def test_mock_requests_ignore_environment_proxy(monkeypatch):
         await client.client.aclose()
         server.close()
         await server.wait_closed()
+
+
+def png_bytes():
+    output = BytesIO()
+    Image.new("RGB", (4, 4), "white").save(output, format="PNG")
+    return output.getvalue()
+
+
+def serve_media(requests, data, mime_type, url=f"{MOCK_API}/media/{MEDIA_ID}"):
+    """Answer a media ID lookup with `url`, then serve `data` from it."""
+
+    def receive(request):
+        requests.append(request)
+        if str(request.url) == f"{MOCK_API}/{MEDIA_ID}":
+            return httpx.Response(
+                200,
+                json={
+                    "url": url,
+                    "mime_type": mime_type,
+                    "file_size": len(data),
+                    "id": MEDIA_ID,
+                },
+            )
+        return httpx.Response(200, content=data)
+
+    return receive
+
+
+async def test_mock_image_download_uses_the_simulator(monkeypatch):
+    requests = []
+    client = use_mock(monkeypatch, serve_media(requests, png_bytes(), "image/png"))
+
+    image = await client.download_image(MEDIA_ID)
+
+    assert image.mime_type == "image/png"
+    assert [str(r.url) for r in requests] == [
+        f"{MOCK_API}/{MEDIA_ID}",
+        f"{MOCK_API}/media/{MEDIA_ID}",
+    ]
+    assert all(r.headers["authorization"] == "Bearer local-token" for r in requests)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=1",
+        f"http://127.0.0.1:3101/api/whatsapp/media/{MEDIA_ID}",
+        f"http://user:password@127.0.0.1:3100/api/whatsapp/media/{MEDIA_ID}",
+    ],
+)
+async def test_mock_image_download_only_follows_simulator_urls(monkeypatch, url):
+    requests = []
+    client = use_mock(
+        monkeypatch, serve_media(requests, png_bytes(), "image/png", url=url)
+    )
+
+    with pytest.raises(ImageInputError):
+        await client.download_image(MEDIA_ID)
+    assert [str(r.url) for r in requests] == [f"{MOCK_API}/{MEDIA_ID}"]
+
+
+async def test_mock_audio_download_uses_the_simulator(monkeypatch):
+    requests = []
+    client = use_mock(monkeypatch, serve_media(requests, b"OggS-audio", "audio/ogg"))
+
+    content, mime_type = await client.download_media(MEDIA_ID)
+
+    assert (content, mime_type) == (b"OggS-audio", "audio/ogg")
+    assert [str(r.url) for r in requests] == [
+        f"{MOCK_API}/{MEDIA_ID}",
+        f"{MOCK_API}/media/{MEDIA_ID}",
+    ]
+    assert all(r.headers["authorization"] == "Bearer local-token" for r in requests)
+
+
+async def test_mock_audio_download_never_leaves_the_simulator(monkeypatch):
+    requests = []
+    client = use_mock(
+        monkeypatch,
+        serve_media(
+            requests, b"OggS-audio", "audio/ogg", url="https://lookaside.fbsbx.com/a"
+        ),
+    )
+
+    with pytest.raises(MockRoutingError):
+        await client.download_media(MEDIA_ID)
+    assert [str(r.url) for r in requests] == [f"{MOCK_API}/{MEDIA_ID}"]

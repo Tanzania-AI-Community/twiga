@@ -134,9 +134,14 @@ The mock stores its event log and media under `MOCK_WHATSAPP_DATA_DIR` (default
 directory; Twiga's database is not affected. The composer can attach images,
 PDFs and audio and record voice notes, and button and list replies are sent in
 Meta's webhook format.
-Twiga currently answers incoming media with "Sorry, I only understand textual
-messages." Code that downloads incoming media should build the media URL with
-`whatsapp_client.media_url(media_id)` so it works against both Meta and the mock.
+Photos and voice notes sent from the composer are downloaded from the mock, as
+they are from Meta. Photos are answered only when image input is enabled (see
+[Image input](IMAGE_INPUT.md)); otherwise Twiga replies that photo input isn't
+available. Voice notes are always transcribed, so they need a transcription key
+(see [Audio input](AUDIO_INPUT.md)); without one Twiga replies that it couldn't
+read the voice message. Code that downloads incoming media should build the
+media URL with `whatsapp_client.media_url(media_id)` so it works against both
+Meta and the mock.
 
 ### Configure the settings Flow locally
 
