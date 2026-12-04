@@ -10,6 +10,13 @@ prompts:
       v0.2:
         description: "Ask one clarifying question before any tool call when the request is too vague, and limit lookups to two per topic per turn to stop search loops."
 
+  image_interpreter_system:
+    path: image_interpreter/system
+    active_version: v0.0
+    versions:
+      v0.0:
+        description: "Faithful image extraction with categorical readability; no solving."
+
   equation_solver_system:
     path: equation_solver/standard/system
     active_version: v0.0
@@ -121,3 +128,24 @@ prompts:
       versions:
         v0.0:
           description: "Baseline version."
+
+  conversation_summary_batch_system:
+    path: conversation_summary/batch/system
+    active_version: v0.0
+    versions:
+      v0.0:
+        description: "Summarize original messages as a batch."
+
+  conversation_summary_rollup_system:
+    path: conversation_summary/rollup/system
+    active_version: v0.0
+    versions:
+      v0.0:
+        description: "Summarize selected batches as a replacement rollup."
+
+  conversation_summary_user:
+    path: conversation_summary/user
+    active_version: v0.0
+    versions:
+      v0.0:
+        description: "Batch, rollup and bounded shortening inputs with trusted provenance."
