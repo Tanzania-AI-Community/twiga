@@ -63,7 +63,9 @@ def test_decoded_pixel_limit_is_enforced():
 
 @pytest.fixture
 async def whatsapp_client():
-    client = WhatsAppClient()
+    # These tests cover Meta routing, whatever MOCK_WHATSAPP is set to locally
+    with patch("app.clients.whatsapp_client.settings.mock_whatsapp", False):
+        client = WhatsAppClient()
     await client.client.aclose()
     yield client
     await client.client.aclose()
