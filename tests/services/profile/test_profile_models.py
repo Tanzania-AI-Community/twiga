@@ -1,52 +1,52 @@
 from collections.abc import Callable
 
-from app.database.enums import GradeLevel, SubjectName
 from app.database.models import User
 from app.services.profile.models import (
     ProfileErrorCode,
     ProfileSnapshot,
     ProfileUpdateError,
+    is_complete,
+    missing_fields,
 )
 
 UserFactory = Callable[..., User]
 
 
-def test_snapshot_from_user_groups_classes_by_subject(make_user: UserFactory) -> None:
-    snapshot = ProfileSnapshot.from_user(make_user(class_ids=[102, 101, 201]))
-
-    assert snapshot.classes == {
-        SubjectName.english: (GradeLevel.os1,),
-        SubjectName.geography: (GradeLevel.os1, GradeLevel.os2),
-    }
-    assert snapshot.complete
+def test_missing_fields(make_user: UserFactory) -> None:
+    assert missing_fields(make_user(name=None)) == ("name", "classes")
+    assert missing_fields(make_user(class_ids=[101], name=None)) == ("name",)
+    assert missing_fields(make_user()) == ("classes",)
+    assert is_complete(make_user(class_ids=[101]))
 
 
-def test_snapshot_reports_missing_fields(make_user: UserFactory) -> None:
-    assert ProfileSnapshot.from_user(make_user(name=None)).missing == (
-        "name",
-        "classes",
-    )
-    assert ProfileSnapshot.from_user(make_user(class_ids=[101], name=None)).missing == (
-        "name",
-    )
-    assert ProfileSnapshot.from_user(make_user()).missing == ("classes",)
+def test_completion_reads_taught_classes_not_the_class_info_cache(
+    make_user: UserFactory,
+) -> None:
+    """A teacher with no class IDs would break every curriculum tool."""
+    user = make_user()
+    user.class_info = {"geography": ["os1"]}  # cache says yes, the source says no
+
+    assert not is_complete(user)
 
 
 def test_snapshot_tool_payload(make_user: UserFactory) -> None:
     snapshot = ProfileSnapshot.from_user(
-        make_user(class_ids=[101]), rejected=("French",)
+        make_user(class_ids=[101, 102]), rejected=("French",)
     )
 
     assert snapshot.to_tool_payload() == {
         "ok": True,
-        "profile": {"name": "Ali", "classes": "Geography 🌎 (Form 1)"},
+        "profile": {"name": "Ali", "classes": "Geography 🌎 (Form 1, Form 2)"},
         "missing": [],
         "rejected": ["French"],
     }
 
 
-def test_snapshot_without_classes_reads_naturally() -> None:
-    assert ProfileSnapshot(name="Ali").readable_classes() == "No classes assigned"
+def test_snapshot_without_classes_reads_naturally(make_user: UserFactory) -> None:
+    snapshot = ProfileSnapshot.from_user(make_user())
+
+    assert snapshot.classes == "No classes assigned"
+    assert snapshot.missing == ("classes",)
 
 
 def test_error_tool_payload() -> None:

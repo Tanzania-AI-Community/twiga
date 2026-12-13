@@ -16,7 +16,7 @@ from app.database import db
 from app.database.enums import MessageRole, OnboardingState, UserState
 from app.database.models import Message, User
 from app.services.messaging_service import messaging_client
-from app.services.profile import ProfileSnapshot
+from app.services.profile import is_complete
 from app.utils.string_manager import StringCategory, strings
 from app.utils.whatsapp_utils import ValidMessageType, get_valid_message_type
 
@@ -24,10 +24,10 @@ from app.utils.whatsapp_utils import ValidMessageType, get_valid_message_type
 _AGENT_MESSAGE_TYPES = frozenset({ValidMessageType.CHAT, ValidMessageType.COMMAND})
 
 
-def _onboarding_state_for(snapshot: ProfileSnapshot) -> OnboardingState:
-    if snapshot.complete:
+def _onboarding_state_for(user: User) -> OnboardingState:
+    if is_complete(user):
         return OnboardingState.completed
-    if snapshot.name:
+    if user.name:
         return OnboardingState.personal_info_submitted
     return OnboardingState.new
 
@@ -67,7 +67,7 @@ class OnboardingService:
         if fresh_user is None or fresh_user.state != UserState.onboarding:
             return False
 
-        target_state = _onboarding_state_for(ProfileSnapshot.from_user(fresh_user))
+        target_state = _onboarding_state_for(fresh_user)
         if target_state == fresh_user.onboarding_state:
             return False
 

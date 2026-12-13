@@ -3,7 +3,6 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from app.database.enums import GradeLevel, SubjectName
 from app.database.models import User
 from app.services.profile import (
     ProfileErrorCode,
@@ -16,9 +15,7 @@ from app.tools.tool_code.update_my_name.main import update_my_name
 from app.tools.tool_manager import ToolManager
 
 USER = User(id=7, wa_id="255700000007", name="Ali")
-SNAPSHOT = ProfileSnapshot(
-    name="Luke Nuru", classes={SubjectName.geography: (GradeLevel.os2,)}
-)
+SNAPSHOT = ProfileSnapshot(name="Luke Nuru", classes="Geography 🌎 (Form 2)")
 
 
 def _tool_call(name: str, arguments: dict) -> dict:

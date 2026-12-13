@@ -12,7 +12,7 @@ from enum import Enum
 from app.config import Prompt
 from app.database.enums import UserState
 from app.database.models import User
-from app.services.profile import ProfileSnapshot
+from app.services.profile.models import missing_fields
 from app.tools.registry import CURRICULUM_TOOLS, PROFILE_TOOLS, ToolName
 
 _NAME_NOT_PROVIDED = "not provided yet"
@@ -41,14 +41,13 @@ def active_prompt_variables(user: User) -> dict[str, str]:
 
 
 def onboarding_prompt_variables(user: User) -> dict[str, str]:
-    snapshot = ProfileSnapshot.from_user(user)
     return {
         "user_name": user.name or _NAME_NOT_PROVIDED,
         "current_profile": (
-            f"Name: {snapshot.name or _NAME_NOT_PROVIDED}\n"
-            f"Classes: {snapshot.readable_classes()}"
+            f"Name: {user.name or _NAME_NOT_PROVIDED}\n"
+            f"Classes: {user.formatted_class_info}"
         ),
-        "missing_fields": ", ".join(snapshot.missing) or "nothing",
+        "missing_fields": ", ".join(missing_fields(user)) or "nothing",
     }
 
 

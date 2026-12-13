@@ -61,6 +61,15 @@ def catalog(catalog_subjects: list[Subject]) -> Catalog:
     return build_catalog(catalog_subjects)
 
 
+def _class_info(class_ids: Iterable[int]) -> dict[str, list[str]] | None:
+    """`users.class_info` as `set_teacher_classes` keeps it in sync."""
+    info: dict[str, list[str]] = {}
+    for class_id in class_ids:
+        _, subject, grade, _ = CLASS_ROWS[class_id]
+        info.setdefault(subject.value, []).append(grade.value)
+    return info or None
+
+
 @pytest.fixture
 def make_user() -> UserFactory:
     def factory(class_ids: Iterable[int] = (), name: str | None = "Ali") -> User:
@@ -69,6 +78,7 @@ def make_user() -> UserFactory:
             id=user_id,
             wa_id="255700000007",
             name=name,
+            class_info=_class_info(class_ids),
             taught_classes=[
                 TeacherClass(
                     teacher_id=user_id, class_id=class_id, class_=_class(class_id)

@@ -5,6 +5,7 @@ from app.services.profile.models import (
     ProfileErrorCode,
     ProfileSnapshot,
     ProfileUpdateError,
+    is_complete,
 )
 from app.services.profile.service import set_classes, set_name
 
@@ -14,6 +15,7 @@ __all__ = [
     "ProfileSnapshot",
     "ProfileUpdateError",
     "available_catalog",
+    "is_complete",
     "set_classes",
     "set_name",
 ]

@@ -133,7 +133,7 @@ async def test_replace_saves_exactly_the_requested_classes(
         {"english": ["os1"], "geography": ["os1", "os2"]},
     )
     assert snapshot.rejected == ()
-    assert snapshot.classes[SubjectName.geography] == (GradeLevel.os1, GradeLevel.os2)
+    assert snapshot.classes == "Geography 🌎 (Form 1, Form 2), English 📘 (Form 1)"
 
 
 async def test_replace_is_idempotent_and_skips_unchanged_write(
