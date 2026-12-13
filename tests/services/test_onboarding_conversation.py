@@ -97,6 +97,12 @@ class FakeStore:
         self.messages.extend(messages)
         return messages
 
+    async def update_message(
+        self, message: Message, *, is_present_in_conversation: bool | None = None
+    ) -> None:
+        if is_present_in_conversation is not None:
+            message.is_present_in_conversation = is_present_in_conversation
+
     async def history(self, user_id: int, limit: int = 10) -> list[Message]:
         return [m for m in self.messages if m.is_present_in_conversation][-limit:]
 
@@ -110,6 +116,7 @@ def store() -> Iterator[FakeStore]:
         patch("app.database.db.set_teacher_classes", store.set_teacher_classes),
         patch("app.database.db.create_new_message_by_fields", store.create_message),
         patch("app.database.db.create_new_messages", store.create_messages),
+        patch("app.database.db.update_message", store.update_message),
         patch("app.clients.client_base.get_user_message_history", store.history),
         patch(
             "app.clients.client_base.create_new_message_by_fields",
@@ -130,7 +137,9 @@ def _tool_call(name: ToolName, args: dict) -> AIMessage:
     )
 
 
-async def _teacher_says(store: FakeStore, text: str) -> None:
+async def _teacher_says(
+    store: FakeStore, text: str, message_type: str = "text"
+) -> None:
     # request_service persists the inbound message before routing
     message = await store.create_message(
         user_id=USER_ID,
@@ -140,9 +149,14 @@ async def _teacher_says(store: FakeStore, text: str) -> None:
     )
     await StateHandler().handle_onboarding(
         store.user(),
-        {"message": {"type": "text"}, "extracted_content": text},
+        {"message": {"type": message_type}, "extracted_content": text},
         message,
     )
+
+
+def _llm_contents(kwargs: dict) -> str:
+    """Everything the model was sent in one request, as one string."""
+    return "\n".join(str(message.content) for message in kwargs["messages"])
 
 
 def _tool_results(store: FakeStore) -> list[dict]:
@@ -242,3 +256,21 @@ async def test_account_status_cannot_be_changed_during_onboarding(
 
     assert store.state == UserState.onboarding
     assert _tool_results(store)[-1] == {"error": "tool_not_available"}
+
+
+async def test_rejected_image_never_reaches_a_later_turn(store: FakeStore) -> None:
+    requests: list[str] = []
+
+    async def scripted_llm(**kwargs):
+        requests.append(_llm_contents(kwargs))
+        return AIMessage(content="What should I call you?")
+
+    with patch("app.clients.agent_client.async_llm_request", scripted_llm):
+        await _teacher_says(
+            store, "Caption: my timetable\nImage not yet interpreted", "image"
+        )
+        await _teacher_says(store, "hello")
+
+    assert len(requests) == 1  # the image itself never reached the agent
+    assert "my timetable" not in requests[0]
+    assert "Image not yet interpreted" not in requests[0]

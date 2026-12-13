@@ -51,6 +51,8 @@ class OnboardingService:
             )
             await self.update_progress(user)
         else:
+            # Rejected input must not reach the model on a later turn
+            await db.update_message(user_message, is_present_in_conversation=False)
             text_only = strings.get_string(StringCategory.ONBOARDING, "text_only")
             await self.send_recorded_message(user, text_only)
         return JSONResponse(content={"status": "ok"}, status_code=200)

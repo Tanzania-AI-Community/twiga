@@ -60,6 +60,7 @@ class Mocks:
     create_message: AsyncMock
     get_user: AsyncMock
     update_user: AsyncMock
+    update_message: AsyncMock
     generate_and_deliver: AsyncMock
 
 
@@ -73,11 +74,19 @@ def mocks() -> Iterator[Mocks]:
         patch(f"{module}.db.create_new_message_by_fields", AsyncMock()) as create,
         patch(f"{module}.db.get_user_by_waid", AsyncMock()) as get_user,
         patch(f"{module}.db.update_user", AsyncMock()) as update_user,
+        patch(f"{module}.db.update_message", AsyncMock()) as update_message,
         patch(
             f"{module}.messaging_client.generate_and_deliver", AsyncMock()
         ) as generate_and_deliver,
     ):
-        yield Mocks(send_message, create, get_user, update_user, generate_and_deliver)
+        yield Mocks(
+            send_message,
+            create,
+            get_user,
+            update_user,
+            update_message,
+            generate_and_deliver,
+        )
 
 
 # --- intro ------------------------------------------------------------------
@@ -141,18 +150,20 @@ async def test_text_and_voice_go_to_the_agent_in_onboarding_mode(
 
 
 @pytest.mark.parametrize("message_type", ["image", "sticker", "interactive"])
-async def test_other_message_types_ask_for_text(
+async def test_other_message_types_are_hidden_and_ask_for_text(
     mocks: Mocks, message_type: str
 ) -> None:
     user = _user()
+    user_message = Message(user_id=5, role=MessageRole.user, content="x")
 
     await OnboardingService().handle_message(
-        user,
-        _message_info(message_type),
-        Message(user_id=5, role=MessageRole.user, content="x"),
+        user, _message_info(message_type), user_message
     )
 
     mocks.generate_and_deliver.assert_not_awaited()
+    mocks.update_message.assert_awaited_once_with(
+        user_message, is_present_in_conversation=False
+    )
     mocks.send_message.assert_awaited_once_with(user.wa_id, TEXT_ONLY)
 
 
