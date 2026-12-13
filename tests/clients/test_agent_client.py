@@ -414,7 +414,6 @@ async def test_profile_change_refreshes_prompt_and_class_ids_within_the_turn(
                 {
                     "name": ToolName.update_my_classes.value,
                     "args": {
-                        "action": "add",
                         "classes": [{"subject": "geography", "forms": ["Form 2"]}],
                     },
                     "id": "call_1",

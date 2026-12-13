@@ -201,22 +201,18 @@ TOOLS_METADATA = [
         "function": {
             "name": ToolName.update_my_classes.value,
             "description": (
-                "Change the subjects and forms the teacher teaches. Use 'add' for "
-                "classes they also teach, 'remove' for classes they no longer teach, "
-                "and 'replace' when they list everything they teach now."
+                "Save the subjects and forms the teacher teaches. Always send the "
+                "complete list after the change: everything they still teach plus "
+                "anything new. Classes left out are removed."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {
-                        "type": "string",
-                        "enum": ["add", "remove", "replace"],
-                    },
                     "classes": {
                         "type": "array",
                         "description": (
-                            "Subjects with the forms they are taught in. For 'remove', "
-                            "an empty forms list removes the whole subject."
+                            "Every subject the teacher teaches, each with the forms "
+                            "it is taught in."
                         ),
                         "items": {
                             "type": "object",
@@ -231,7 +227,7 @@ TOOLS_METADATA = [
                         },
                     },
                 },
-                "required": ["action", "classes"],
+                "required": ["classes"],
             },
         },
     },

@@ -10,18 +10,9 @@ from app.database.enums import GradeLevel, SubjectName
 from app.database.models import User
 from app.monitoring.metrics import record_profile_update
 from app.services.profile.catalog import Catalog, available_catalog
-from app.services.profile.class_math import (
-    ClassKey,
-    build_class_info,
-    check_limits,
-    compute_target_class_ids,
-)
+from app.services.profile.class_math import build_class_info, check_limits
 from app.services.profile.errors import ProfileErrorCode, ProfileUpdateError
-from app.services.profile.models import (
-    ClassUpdateAction,
-    ProfileSnapshot,
-    SubjectForms,
-)
+from app.services.profile.models import ProfileSnapshot, SubjectForms
 from app.services.profile.name_rules import validate_name
 
 logger = logging.getLogger(__name__)
@@ -32,17 +23,6 @@ _GRADE_ORDER = list(GradeLevel)
 
 def _subject_label(subject: SubjectName) -> str:
     return subject.value.replace("_", " ").title()
-
-
-def _current_class_keys(user: User) -> dict[int, ClassKey]:
-    return {
-        taught_class.class_id: (
-            taught_class.class_.subject_.name,
-            taught_class.class_.grade_level,
-        )
-        for taught_class in user.taught_classes or []
-        if taught_class.class_ is not None
-    }
 
 
 class ProfileService:
@@ -61,46 +41,39 @@ class ProfileService:
     async def update_classes(
         self,
         user: User,
-        action: ClassUpdateAction,
         requested: Sequence[SubjectForms],
         unrecognized: Sequence[str] = (),
     ) -> ProfileSnapshot:
-        """Apply `action` to the teacher's classes and return the new profile.
+        """Replace the teacher's classes with `requested`; return the new profile.
 
+        Replacing is idempotent, so a re-run turn cannot change the result.
         `unrecognized` holds subject names the caller could not map to a
-        `SubjectName` (e.g. "Kiswahili"); they are reported back as rejected.
+        `SubjectName`; they are reported back as rejected.
         """
-        with self._logged_update(user, field="classes", action=action.value):
+        with self._logged_update(user, field="classes", action="replace"):
             catalog = await self._catalog_provider()
             fresh_user = await self._reload(user)
-            current_keys = _current_class_keys(fresh_user)
-            current = frozenset(current_keys)
+            current = frozenset(tc.class_id for tc in fresh_user.taught_classes or [])
 
             rejected_subjects = [
                 label[:_MAX_REJECTED_LABEL_LENGTH] for label in unrecognized
             ]
             rejected_classes: list[str] = []
-            if action is ClassUpdateAction.remove:
-                requested_ids = self._ids_to_remove(current_keys, requested)
-            else:
-                requested_ids = self._ids_to_save(
-                    catalog, requested, rejected_subjects, rejected_classes
+            target = self._ids_to_save(
+                catalog, requested, rejected_subjects, rejected_classes
+            )
+            if not target:
+                raise self._nothing_to_save_error(
+                    catalog, rejected_subjects, rejected_classes
                 )
-                if not requested_ids:
-                    raise self._nothing_to_save_error(
-                        catalog, rejected_subjects, rejected_classes
-                    )
-
-            target = compute_target_class_ids(current, action, requested_ids)
-            class_keys = {**current_keys, **catalog.class_keys()}
-            check_limits(target, class_keys)
+            check_limits(target, catalog.class_keys())
 
             if target != current:
                 assert fresh_user.id is not None
                 await db.set_teacher_classes(
                     fresh_user.id,
                     sorted(target),
-                    build_class_info(target, class_keys),
+                    build_class_info(target, catalog.class_keys()),
                 )
 
         rejected = tuple(rejected_subjects + rejected_classes)
@@ -108,18 +81,6 @@ class ProfileService:
 
     async def snapshot(self, user: User) -> ProfileSnapshot:
         return ProfileSnapshot.from_user(await self._reload(user))
-
-    @staticmethod
-    def _ids_to_remove(
-        current_keys: dict[int, ClassKey], requested: Sequence[SubjectForms]
-    ) -> frozenset[int]:
-        """Current classes matching the request; no grades means the whole subject."""
-        return frozenset(
-            class_id
-            for class_id, (subject, grade) in current_keys.items()
-            for item in requested
-            if item.subject == subject and (not item.grades or grade in item.grades)
-        )
 
     @staticmethod
     def _ids_to_save(

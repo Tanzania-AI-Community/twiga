@@ -182,7 +182,6 @@ async def test_teacher_onboards_by_chatting(store: FakeStore) -> None:
             _tool_call(
                 ToolName.update_my_classes,
                 {
-                    "action": "add",
                     "classes": [
                         {"subject": "geography", "forms": ["Form 1", "Form 2"]},
                         {"subject": "english", "forms": ["Form 1", "Form 2"]},

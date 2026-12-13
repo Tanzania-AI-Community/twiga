@@ -8,14 +8,10 @@ from app.database.enums import GradeLevel, SubjectName
 from app.database.models import User
 from app.services.profile.catalog import Catalog
 from app.services.profile.errors import ProfileErrorCode, ProfileUpdateError
-from app.services.profile.models import ClassUpdateAction, SubjectForms
+from app.services.profile.models import SubjectForms
 from app.services.profile.service import ProfileService
 
 UserFactory = Callable[..., User]
-
-add = ClassUpdateAction.add
-remove = ClassUpdateAction.remove
-replace = ClassUpdateAction.replace
 
 
 def forms(subject: SubjectName, *grades: GradeLevel) -> SubjectForms:
@@ -80,23 +76,23 @@ async def test_set_name_rejects_invalid_name_without_writing(
     fake_db.update_user.assert_not_awaited()
 
 
-# --- add / replace --------------------------------------------------------
+# --- classes (replace) ----------------------------------------------------
 
 
-async def test_add_saves_union_and_class_info(
+async def test_replace_saves_exactly_the_requested_classes(
     service: ProfileService, fake_db: FakeDb, make_user: UserFactory
 ) -> None:
-    _given(fake_db, make_user([101]), make_user([101, 102, 201]))
+    _given(fake_db, make_user([101, 301]), make_user([101, 102, 201]))
 
     snapshot = await service.update_classes(
-        make_user([101]),
-        add,
+        make_user([101, 301]),
         [
-            forms(SubjectName.geography, GradeLevel.os2),
+            forms(SubjectName.geography, GradeLevel.os1, GradeLevel.os2),
             forms(SubjectName.english, GradeLevel.os1),
         ],
     )
 
+    # History (301) was left out of the list, so it is no longer taught
     fake_db.set_teacher_classes.assert_awaited_once_with(
         7,
         [101, 102, 201],
@@ -106,167 +102,107 @@ async def test_add_saves_union_and_class_info(
     assert snapshot.classes[SubjectName.geography] == (GradeLevel.os1, GradeLevel.os2)
 
 
-async def test_add_is_idempotent_and_skips_unchanged_write(
+async def test_replace_is_idempotent_and_skips_unchanged_write(
     service: ProfileService, fake_db: FakeDb, make_user: UserFactory
 ) -> None:
     _given(fake_db, make_user([101, 102]))
 
     await service.update_classes(
         make_user([101, 102]),
-        add,
         [forms(SubjectName.geography, GradeLevel.os1, GradeLevel.os2)],
     )
 
     fake_db.set_teacher_classes.assert_not_awaited()
 
 
-async def test_add_saves_valid_subjects_and_reports_unsupported_ones(
+async def test_saves_valid_subjects_and_reports_unsupported_ones(
     service: ProfileService, fake_db: FakeDb, make_user: UserFactory
 ) -> None:
     _given(fake_db, make_user(), make_user([102, 202]))
 
     snapshot = await service.update_classes(
         make_user(),
-        add,
         [
             forms(SubjectName.geography, GradeLevel.os2),
             forms(SubjectName.english, GradeLevel.os2),
             forms(SubjectName.commerce, GradeLevel.os2),  # in the enum, no classes
         ],
-        unrecognized=["Kiswahili"],
+        unrecognized=["French"],
     )
 
     assert fake_db.set_teacher_classes.await_args.args[1] == [102, 202]
-    assert snapshot.rejected == ("Kiswahili", "Commerce")
+    assert snapshot.rejected == ("French", "Commerce")
 
 
-async def test_add_only_unsupported_subjects_raises_unknown_subject(
+async def test_only_unsupported_subjects_raises_unknown_subject(
     service: ProfileService, fake_db: FakeDb, make_user: UserFactory
 ) -> None:
     _given(fake_db, make_user())
 
     with pytest.raises(ProfileUpdateError) as error:
-        await service.update_classes(make_user(), add, [], unrecognized=["Kiswahili"])
+        await service.update_classes(make_user(), [], unrecognized=["French"])
 
     assert error.value.code is ProfileErrorCode.unknown_subject
-    assert "Kiswahili" in error.value.detail
+    assert "French" in error.value.detail
     assert "Geography" in error.value.detail  # lists what is available
     fake_db.set_teacher_classes.assert_not_awaited()
 
 
-async def test_add_unavailable_form_raises_class_unavailable(
+async def test_unavailable_form_raises_class_unavailable(
     service: ProfileService, fake_db: FakeDb, make_user: UserFactory
 ) -> None:
     _given(fake_db, make_user())
 
     with pytest.raises(ProfileUpdateError) as error:
         await service.update_classes(
-            make_user(), add, [forms(SubjectName.geography, GradeLevel.as1)]
+            make_user(), [forms(SubjectName.geography, GradeLevel.as1)]
         )
 
     assert error.value.code is ProfileErrorCode.class_unavailable
     assert error.value.detail == "Not available yet: Geography Form 5."
 
 
-async def test_add_subject_without_forms_asks_for_forms(
+async def test_subject_without_forms_asks_for_forms(
     service: ProfileService, fake_db: FakeDb, make_user: UserFactory
 ) -> None:
     _given(fake_db, make_user())
 
     with pytest.raises(ProfileUpdateError) as error:
-        await service.update_classes(make_user(), add, [forms(SubjectName.geography)])
+        await service.update_classes(make_user(), [forms(SubjectName.geography)])
 
     assert error.value.code is ProfileErrorCode.missing_forms
     assert "Geography" in error.value.detail
 
 
-async def test_add_nothing_asks_for_subjects_and_forms(
-    service: ProfileService, fake_db: FakeDb, make_user: UserFactory
-) -> None:
-    _given(fake_db, make_user())
-
-    with pytest.raises(ProfileUpdateError) as error:
-        await service.update_classes(make_user(), add, [])
-
-    assert error.value.code is ProfileErrorCode.missing_forms
-
-
-async def test_add_over_subject_limit_writes_nothing(
-    service: ProfileService, fake_db: FakeDb, make_user: UserFactory
-) -> None:
-    _given(fake_db, make_user([101, 201, 301]))
-
-    with pytest.raises(ProfileUpdateError) as error:
-        await service.update_classes(
-            make_user([101, 201, 301]),
-            add,
-            [forms(SubjectName.physics, GradeLevel.os4)],
-        )
-
-    assert error.value.code is ProfileErrorCode.limit_exceeded
-    fake_db.set_teacher_classes.assert_not_awaited()
-
-
-async def test_replace_keeps_only_requested_classes(
-    service: ProfileService, fake_db: FakeDb, make_user: UserFactory
-) -> None:
-    _given(fake_db, make_user([101, 201]), make_user([401]))
-
-    await service.update_classes(
-        make_user([101, 201]), replace, [forms(SubjectName.physics, GradeLevel.os4)]
-    )
-
-    fake_db.set_teacher_classes.assert_awaited_once_with(7, [401], {"physics": ["os4"]})
-
-
-# --- remove ---------------------------------------------------------------
-
-
-async def test_remove_subject_without_forms_removes_whole_subject(
-    service: ProfileService, fake_db: FakeDb, make_user: UserFactory
-) -> None:
-    _given(fake_db, make_user([101, 102, 201]), make_user([201]))
-
-    await service.update_classes(
-        make_user([101, 102, 201]), remove, [forms(SubjectName.geography)]
-    )
-
-    fake_db.set_teacher_classes.assert_awaited_once_with(7, [201], {"english": ["os1"]})
-
-
-async def test_remove_single_form(
-    service: ProfileService, fake_db: FakeDb, make_user: UserFactory
-) -> None:
-    _given(fake_db, make_user([101, 102]), make_user([101]))
-
-    await service.update_classes(
-        make_user([101, 102]), remove, [forms(SubjectName.geography, GradeLevel.os2)]
-    )
-
-    assert fake_db.set_teacher_classes.await_args.args[1] == [101]
-
-
-async def test_remove_class_not_taught_is_a_no_op(
-    service: ProfileService, fake_db: FakeDb, make_user: UserFactory
-) -> None:
-    _given(fake_db, make_user([101]))
-
-    await service.update_classes(make_user([101]), remove, [forms(SubjectName.history)])
-
-    fake_db.set_teacher_classes.assert_not_awaited()
-
-
-async def test_remove_last_classes_is_refused(
+async def test_empty_list_is_refused_and_never_clears_the_classes(
     service: ProfileService, fake_db: FakeDb, make_user: UserFactory
 ) -> None:
     _given(fake_db, make_user([101, 102]))
 
     with pytest.raises(ProfileUpdateError) as error:
+        await service.update_classes(make_user([101, 102]), [])
+
+    assert error.value.code is ProfileErrorCode.missing_forms
+    fake_db.set_teacher_classes.assert_not_awaited()
+
+
+async def test_over_subject_limit_writes_nothing(
+    service: ProfileService, fake_db: FakeDb, make_user: UserFactory
+) -> None:
+    _given(fake_db, make_user())
+
+    with pytest.raises(ProfileUpdateError) as error:
         await service.update_classes(
-            make_user([101, 102]), remove, [forms(SubjectName.geography)]
+            make_user(),
+            [
+                forms(SubjectName.geography, GradeLevel.os1),
+                forms(SubjectName.english, GradeLevel.os1),
+                forms(SubjectName.history, GradeLevel.os3),
+                forms(SubjectName.physics, GradeLevel.os4),
+            ],
         )
 
-    assert error.value.code is ProfileErrorCode.would_remove_all
+    assert error.value.code is ProfileErrorCode.limit_exceeded
     fake_db.set_teacher_classes.assert_not_awaited()
 
 
@@ -309,19 +245,15 @@ async def test_successful_update_is_counted_as_ok(
 async def test_refused_update_is_counted_with_its_code(
     service: ProfileService, fake_db: FakeDb, make_user: UserFactory
 ) -> None:
-    _given(fake_db, make_user([101, 201, 301]))
+    _given(fake_db, make_user())
 
     with (
         patch("app.services.profile.service.record_profile_update") as record,
         pytest.raises(ProfileUpdateError),
     ):
-        await service.update_classes(
-            make_user([101, 201, 301]),
-            add,
-            [forms(SubjectName.physics, GradeLevel.os4)],
-        )
+        await service.update_classes(make_user(), [forms(SubjectName.geography)])
 
-    record.assert_called_once_with("classes", "limit_exceeded")
+    record.assert_called_once_with("classes", "missing_forms")
 
 
 async def test_unexpected_failures_are_not_counted(

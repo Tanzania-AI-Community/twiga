@@ -1,6 +1,5 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from enum import Enum
 from typing import Literal
 
 from app.database.enums import GradeLevel, SubjectName
@@ -9,20 +8,9 @@ from app.database.models import ClassInfo, User
 MissingField = Literal["name", "classes"]
 
 
-class ClassUpdateAction(str, Enum):
-    """How requested classes combine with the teacher's current ones."""
-
-    add = "add"
-    remove = "remove"
-    replace = "replace"
-
-
 @dataclass(frozen=True)
 class SubjectForms:
-    """One subject and the forms it is taught in.
-
-    Empty `grades` is only meaningful for `remove`, where it means the whole subject.
-    """
+    """One subject and the forms it is taught in."""
 
     subject: SubjectName
     grades: frozenset[GradeLevel] = frozenset()

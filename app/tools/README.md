@@ -10,7 +10,7 @@ This package contains all the tool calls available to Twiga. Each tool is isolat
 - **solve_equation** - Solves mathematical equations with step-by-step solutions
 - **generate_necta_style_exam** - Generates exams based on course literature using the NECTA style
 - **update_my_name** - Saves the name the teacher wants to be called
-- **update_my_classes** - Adds, removes or replaces the subjects and forms the teacher teaches
+- **update_my_classes** - Saves the complete list of subjects and forms the teacher teaches (it replaces the saved list)
 
 The two `update_my_*` tools are *profile tools*: thin adapters over
 `app/services/profile/`, which owns all validation and writes.

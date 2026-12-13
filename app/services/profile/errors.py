@@ -9,7 +9,6 @@ class ProfileErrorCode(str, Enum):
     unknown_form = "unknown_form"
     class_unavailable = "class_unavailable"
     limit_exceeded = "limit_exceeded"
-    would_remove_all = "would_remove_all"
     missing_forms = "missing_forms"
 
 

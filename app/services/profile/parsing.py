@@ -26,8 +26,7 @@ def parse_class_requests(
 ) -> ParsedClassRequest:
     """Map `[{"subject": ..., "forms": [...]}]` to `SubjectForms`.
 
-    An item whose forms were all unrecognised is dropped rather than turned
-    into "no forms", because for `remove` no forms means the whole subject.
+    An item whose forms were all unrecognised is reported, not saved with no forms.
     """
     requested: list[SubjectForms] = []
     unrecognized: list[str] = []

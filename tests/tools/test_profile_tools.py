@@ -6,7 +6,6 @@ import pytest
 from app.database.enums import GradeLevel, SubjectName
 from app.database.models import User
 from app.services.profile import (
-    ClassUpdateAction,
     ProfileErrorCode,
     ProfileSnapshot,
     ProfileUpdateError,
@@ -64,15 +63,12 @@ async def test_update_my_classes_parses_and_delegates() -> None:
     ) as update_classes:
         result = json.loads(
             await update_my_classes(
-                action="add",
-                classes=[{"subject": "geography", "forms": ["Form 2"]}],
-                user=USER,
+                classes=[{"subject": "geography", "forms": ["Form 2"]}], user=USER
             )
         )
 
     update_classes.assert_awaited_once_with(
         USER,
-        ClassUpdateAction.add,
         (SubjectForms(SubjectName.geography, frozenset({GradeLevel.os2})),),
         unrecognized=(),
     )
@@ -80,16 +76,14 @@ async def test_update_my_classes_parses_and_delegates() -> None:
 
 
 async def test_update_my_classes_returns_error_payload() -> None:
-    error = ProfileUpdateError(ProfileErrorCode.would_remove_all, "Keep one class.")
+    error = ProfileUpdateError(ProfileErrorCode.missing_forms, "Which forms?")
     with patch(
         "app.tools.tool_code.update_my_classes.main.profile_service.update_classes",
         AsyncMock(side_effect=error),
     ):
-        result = json.loads(
-            await update_my_classes(action="remove", classes=[], user=USER)
-        )
+        result = json.loads(await update_my_classes(classes=[], user=USER))
 
-    assert result["error"] == "would_remove_all"
+    assert result["error"] == "missing_forms"
 
 
 # --- tool manager: server-side user and allowlist --------------------------
