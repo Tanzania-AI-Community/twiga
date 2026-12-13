@@ -147,16 +147,6 @@ class Settings(BaseSettings):
         return self.database_url.get_secret_value().replace("+asyncpg", "")
 
     """ OPTIONAL SETTINGS FOR PRODUCTION """
-    # Flows settings: unused since WhatsApp Flows were removed. Kept until the
-    # matching .env.template entries are cleaned up; nothing reads them.
-    onboarding_flow_id: Optional[str] = None
-    subjects_classes_flow_id: Optional[str] = None
-    flow_token_encryption_key: Optional[SecretStr] = None
-
-    whatsapp_business_public_key: Optional[SecretStr] = None
-    whatsapp_business_private_key: Optional[SecretStr] = None
-    whatsapp_business_private_key_password: Optional[SecretStr] = None
-
     # Redis settings (for rate limiting)
     redis_url: Optional[SecretStr] = None
     user_message_limit: Optional[int] = None
