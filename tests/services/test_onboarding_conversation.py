@@ -187,10 +187,9 @@ async def test_teacher_onboards_by_chatting(store: FakeStore) -> None:
                         {"subject": "geography", "forms": ["Form 1", "Form 2"]},
                         {"subject": "english", "forms": ["Form 1", "Form 2"]},
                     ],
-                    "unavailable_subjects": ["Kiswahili"],
                 },
             ),
-            AIMessage(content="Done! Kiswahili isn't available yet."),
+            AIMessage(content="Done! You can now ask me for help."),
         ]
     )
 
@@ -204,7 +203,7 @@ async def test_teacher_onboards_by_chatting(store: FakeStore) -> None:
         assert store.onboarding_state == OnboardingState.personal_info_submitted
         assert store.state == UserState.onboarding
 
-        await _teacher_says(store, "I teach geography, English and Swahili, Form 1 & 2")
+        await _teacher_says(store, "I teach geography and English, Form 1 & 2")
 
     assert store.state == UserState.active
     assert store.onboarding_state == OnboardingState.completed
@@ -213,7 +212,7 @@ async def test_teacher_onboards_by_chatting(store: FakeStore) -> None:
         "english": ["os1", "os2"],
         "geography": ["os1", "os2"],
     }
-    assert _tool_results(store)[-1]["rejected"] == ["Kiswahili"]
+    assert _tool_results(store)[-1]["rejected"] == []
     # The reply after the rename already saw the saved name in the prompt
     assert "Name: Luke Nuru" in prompts_seen[1]
     assert "Still missing: classes" in prompts_seen[1]

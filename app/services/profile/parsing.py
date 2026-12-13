@@ -23,7 +23,6 @@ def _label(value: Any) -> str:
 
 def parse_class_requests(
     classes: Iterable[Mapping[str, Any]] | None,
-    unavailable_subjects: Iterable[Any] | None = None,
 ) -> ParsedClassRequest:
     """Map `[{"subject": ..., "forms": [...]}]` to `SubjectForms`.
 
@@ -31,7 +30,7 @@ def parse_class_requests(
     into "no forms", because for `remove` no forms means the whole subject.
     """
     requested: list[SubjectForms] = []
-    unrecognized = [_label(subject) for subject in unavailable_subjects or []]
+    unrecognized: list[str] = []
 
     for item in classes or []:
         raw_subject = item.get("subject", "")

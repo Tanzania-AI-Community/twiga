@@ -66,7 +66,6 @@ async def test_update_my_classes_parses_and_delegates() -> None:
             await update_my_classes(
                 action="add",
                 classes=[{"subject": "geography", "forms": ["Form 2"]}],
-                unavailable_subjects=["Kiswahili"],
                 user=USER,
             )
         )
@@ -75,7 +74,7 @@ async def test_update_my_classes_parses_and_delegates() -> None:
         USER,
         ClassUpdateAction.add,
         (SubjectForms(SubjectName.geography, frozenset({GradeLevel.os2})),),
-        unrecognized=("Kiswahili",),
+        unrecognized=(),
     )
     assert result["ok"] is True
 

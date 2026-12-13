@@ -22,12 +22,14 @@ def test_parses_subjects_and_forms_with_aliases() -> None:
 
 def test_unknown_subjects_are_reported() -> None:
     parsed = parse_class_requests(
-        [{"subject": "Kiswahili", "forms": ["Form 1"]}],
-        unavailable_subjects=["French"],
+        [
+            {"subject": "Kiswahili", "forms": ["Form 1"]},
+            {"subject": "French", "forms": ["Form 2"]},
+        ]
     )
 
     assert parsed.requested == ()
-    assert parsed.unrecognized == ("French", "Kiswahili")
+    assert parsed.unrecognized == ("Kiswahili", "French")
 
 
 def test_subject_without_forms_keeps_empty_grades() -> None:
@@ -55,7 +57,7 @@ def test_unknown_forms_are_ignored_when_some_forms_are_valid() -> None:
 
 
 def test_handles_missing_inputs() -> None:
-    parsed = parse_class_requests(None, None)
+    parsed = parse_class_requests(None)
 
     assert parsed.requested == ()
     assert parsed.unrecognized == ()

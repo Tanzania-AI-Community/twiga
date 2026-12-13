@@ -230,14 +230,6 @@ TOOLS_METADATA = [
                             "required": ["subject", "forms"],
                         },
                     },
-                    "unavailable_subjects": {
-                        "type": "array",
-                        "description": (
-                            "Subjects the teacher mentioned that are not in the "
-                            "subject list, e.g. ['Kiswahili']."
-                        ),
-                        "items": {"type": "string"},
-                    },
                 },
                 "required": ["action", "classes"],
             },
