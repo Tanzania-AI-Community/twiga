@@ -33,10 +33,6 @@ def test_labels_for_the_tool_schema(catalog: Catalog) -> None:
     assert catalog.form_labels() == ["Form 1", "Form 2", "Form 3", "Form 4"]
 
 
-def test_class_keys_reverse_lookup(catalog: Catalog) -> None:
-    assert catalog.class_keys()[201] == (SubjectName.english, GradeLevel.os1)
-
-
 def test_every_schema_label_parses_back(catalog: Catalog) -> None:
     """The labels offered to the model are exactly the labels accepted."""
     for subject in catalog.subject_labels():

@@ -20,10 +20,10 @@ the profile tools, and the server marks onboarding complete once both are saved.
 
 **Profile updates** (`twiga_profile_updates_total{field, result}`, panel
 "Profile Updates by Result"): `result` is `ok` or why the save was refused
-(`invalid_name`, `unknown_subject`, `missing_forms`, `limit_exceeded`, ...).
+(`invalid_name`, `unavailable`, `missing_forms`, `limit_exceeded`).
 A rising share of refusals usually means a model or prompt regression, e.g. the
-model passing the whole sentence as the name. `unknown_subject` shows demand for
-subjects that are not available yet.
+model sending subject names that are not in the tool's list. `unavailable`
+also shows demand for subjects and forms that are not offered yet.
 
 **Funnel**: the `users` table already holds it, so it is queried rather than
 counted in Prometheus (counters reset on restart). Run against production;

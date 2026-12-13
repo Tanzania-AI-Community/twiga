@@ -34,7 +34,7 @@ def _tool_call(name: str, arguments: dict) -> dict:
 
 async def test_update_my_name_returns_saved_profile() -> None:
     with patch(
-        "app.tools.tool_code.update_my_name.main.profile_service.set_name",
+        "app.services.profile.set_name",
         AsyncMock(return_value=SNAPSHOT),
     ) as set_name:
         result = json.loads(await update_my_name(name="Luke Nuru", user=USER))
@@ -47,7 +47,7 @@ async def test_update_my_name_returns_saved_profile() -> None:
 async def test_update_my_name_returns_error_payload() -> None:
     error = ProfileUpdateError(ProfileErrorCode.invalid_name, "Letters only.")
     with patch(
-        "app.tools.tool_code.update_my_name.main.profile_service.set_name",
+        "app.services.profile.set_name",
         AsyncMock(side_effect=error),
     ):
         result = json.loads(await update_my_name(name="my name is Luke", user=USER))
@@ -57,16 +57,16 @@ async def test_update_my_name_returns_error_payload() -> None:
 
 async def test_update_my_classes_delegates_to_the_service() -> None:
     with patch(
-        "app.tools.tool_code.update_my_classes.main.profile_service.update_classes",
+        "app.services.profile.set_classes",
         AsyncMock(return_value=SNAPSHOT),
-    ) as update_classes:
+    ) as set_classes:
         result = json.loads(
             await update_my_classes(
                 classes=[{"subject": "geography", "forms": ["Form 2"]}], user=USER
             )
         )
 
-    update_classes.assert_awaited_once_with(
+    set_classes.assert_awaited_once_with(
         USER, [{"subject": "geography", "forms": ["Form 2"]}]
     )
     assert result["ok"] is True
@@ -75,7 +75,7 @@ async def test_update_my_classes_delegates_to_the_service() -> None:
 async def test_update_my_classes_returns_error_payload() -> None:
     error = ProfileUpdateError(ProfileErrorCode.missing_forms, "Which forms?")
     with patch(
-        "app.tools.tool_code.update_my_classes.main.profile_service.update_classes",
+        "app.services.profile.set_classes",
         AsyncMock(side_effect=error),
     ):
         result = json.loads(await update_my_classes(classes=[], user=USER))
@@ -93,7 +93,7 @@ async def test_profile_tool_gets_the_sender_even_if_model_forges_a_user() -> Non
     )
 
     with patch(
-        "app.tools.tool_code.update_my_name.main.profile_service.set_name",
+        "app.services.profile.set_name",
         AsyncMock(return_value=SNAPSHOT),
     ) as set_name:
         [response] = await manager.process_tool_calls([forged], USER)
@@ -107,7 +107,7 @@ async def test_profile_tool_rejects_extra_model_arguments() -> None:
     call = _tool_call(ToolName.update_my_name.value, {"name": "Luke", "user_id": 999})
 
     with patch(
-        "app.tools.tool_code.update_my_name.main.profile_service.set_name",
+        "app.services.profile.set_name",
         AsyncMock(return_value=SNAPSHOT),
     ) as set_name:
         [response] = await manager.process_tool_calls([call], USER)
@@ -140,7 +140,7 @@ async def test_allowed_tools_still_run(allowed) -> None:
     call = _tool_call(ToolName.update_my_name.value, {"name": "Luke"})
 
     with patch(
-        "app.tools.tool_code.update_my_name.main.profile_service.set_name",
+        "app.services.profile.set_name",
         AsyncMock(return_value=SNAPSHOT),
     ) as set_name:
         await manager.process_tool_calls([call], USER, allowed=allowed)

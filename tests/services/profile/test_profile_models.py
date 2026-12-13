@@ -2,8 +2,11 @@ from collections.abc import Callable
 
 from app.database.enums import GradeLevel, SubjectName
 from app.database.models import User
-from app.services.profile.errors import ProfileErrorCode, ProfileUpdateError
-from app.services.profile.models import ProfileSnapshot
+from app.services.profile.models import (
+    ProfileErrorCode,
+    ProfileSnapshot,
+    ProfileUpdateError,
+)
 
 UserFactory = Callable[..., User]
 
@@ -31,14 +34,14 @@ def test_snapshot_reports_missing_fields(make_user: UserFactory) -> None:
 
 def test_snapshot_tool_payload(make_user: UserFactory) -> None:
     snapshot = ProfileSnapshot.from_user(
-        make_user(class_ids=[101]), rejected=("Kiswahili",)
+        make_user(class_ids=[101]), rejected=("French",)
     )
 
     assert snapshot.to_tool_payload() == {
         "ok": True,
         "profile": {"name": "Ali", "classes": "Geography 🌎 (Form 1)"},
         "missing": [],
-        "rejected": ["Kiswahili"],
+        "rejected": ["French"],
     }
 
 

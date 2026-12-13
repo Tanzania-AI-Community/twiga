@@ -1,7 +1,7 @@
 import json
 
 from app.database.models import User
-from app.services.profile import ProfileUpdateError, profile_service
+from app.services import profile
 
 
 async def update_my_name(name: str, user: User) -> str:
@@ -11,7 +11,7 @@ async def update_my_name(name: str, user: User) -> str:
     never part of the tool schema, so the model can only rename this teacher.
     """
     try:
-        snapshot = await profile_service.set_name(user, name)
-    except ProfileUpdateError as error:
+        snapshot = await profile.set_name(user, name)
+    except profile.ProfileUpdateError as error:
         return json.dumps(error.to_tool_payload())
     return json.dumps(snapshot.to_tool_payload())

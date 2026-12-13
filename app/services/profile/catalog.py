@@ -14,7 +14,6 @@ from typing import Any
 import app.database.db as db
 from app.database.enums import GradeLevel, SubjectClassStatus, SubjectName
 from app.database.models import Subject
-from app.services.profile.class_math import ClassKey
 from app.services.profile.models import SubjectForms
 
 CATALOG_TTL_SECONDS = 300.0
@@ -44,13 +43,6 @@ class Catalog:
 
     def offers(self, subject: SubjectName) -> bool:
         return bool(self.classes.get(subject))
-
-    def class_keys(self) -> dict[int, ClassKey]:
-        return {
-            class_id: (subject, grade)
-            for subject, grades in self.classes.items()
-            for grade, class_id in grades.items()
-        }
 
     def subject_labels(self) -> list[str]:
         """Subject labels for the tool schema, alphabetical."""

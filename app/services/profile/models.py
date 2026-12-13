@@ -1,11 +1,36 @@
+"""Types of the teacher profile: requests, results and refusals."""
+
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import Literal
 
 from app.database.enums import GradeLevel, SubjectName
 from app.database.models import ClassInfo, User
 
 MissingField = Literal["name", "classes"]
+
+
+class ProfileErrorCode(str, Enum):
+    """Why a profile update was refused. Values are part of the tool contract
+    and the `result` label of `twiga_profile_updates_total`."""
+
+    invalid_name = "invalid_name"
+    unavailable = "unavailable"
+    limit_exceeded = "limit_exceeded"
+    missing_forms = "missing_forms"
+
+
+class ProfileUpdateError(Exception):
+    """A refused profile update; `detail` tells the model what to ask for."""
+
+    def __init__(self, code: ProfileErrorCode, detail: str):
+        super().__init__(detail)
+        self.code = code
+        self.detail = detail
+
+    def to_tool_payload(self) -> dict:
+        return {"ok": False, "error": self.code.value, "detail": self.detail}
 
 
 @dataclass(frozen=True)
@@ -22,7 +47,7 @@ class ProfileSnapshot:
 
     name: str | None
     classes: Mapping[SubjectName, tuple[GradeLevel, ...]] = field(default_factory=dict)
-    # Requested items that could not be saved (e.g. "Kiswahili"), for the reply
+    # Requested items that could not be saved, for the reply
     rejected: tuple[str, ...] = ()
 
     @property

@@ -1,7 +1,7 @@
 """End-to-end onboarding conversation through the real services.
 
 Runs state_service -> onboarding_service -> messaging_service -> agent_client ->
-tool_manager -> profile tools -> profile_service. Only the LLM, WhatsApp and
+tool_manager -> profile tools -> profile service. Only the LLM, WhatsApp and
 the database are faked.
 """
 
@@ -222,12 +222,12 @@ async def test_teacher_onboards_by_chatting(store: FakeStore) -> None:
     assert not agent_client._processors  # no idle processor left behind
 
 
-async def test_whole_sentence_as_name_is_refused_and_nothing_saved(
+async def test_invalid_name_is_refused_and_nothing_saved(
     store: FakeStore,
 ) -> None:
     replies = iter(
         [
-            _tool_call(ToolName.update_my_name, {"name": "my name is Luke Nuru"}),
+            _tool_call(ToolName.update_my_name, {"name": "<b>Luke</b>"}),
             AIMessage(content="Sorry, what name should I use?"),
         ]
     )
