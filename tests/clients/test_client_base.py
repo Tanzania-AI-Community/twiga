@@ -235,9 +235,9 @@ async def test_tool_call_notification_silent_for_profile_tools(tool_name: str) -
     mock_create_message.assert_not_awaited()
 
 
-def test_format_messages_uses_mode_prompt_variables() -> None:
+def test_format_messages_shows_what_an_onboarding_profile_still_lacks() -> None:
     client = DummyClient()
-    user = User(id=1, name="Ali", wa_id="255700000001")
+    user = User(id=1, name=None, wa_id="255700000001")
 
     result = client._format_messages(
         new_messages=[Message(user_id=1, role=enums.MessageRole.user, content="hi")],
@@ -246,11 +246,7 @@ def test_format_messages_uses_mode_prompt_variables() -> None:
         ],
         user=user,
         prompt=Prompt.TWIGA_ONBOARDING_SYSTEM,
-        prompt_variables={
-            "user_name": "Ali",
-            "current_profile": "Name: Ali",
-            "missing_fields": "classes",
-        },
     )
 
-    assert "Still missing: classes" in result[0]["content"]
+    assert "<teacher_name>not provided yet</teacher_name>" in result[0]["content"]
+    assert "Classes: No classes assigned" in result[0]["content"]

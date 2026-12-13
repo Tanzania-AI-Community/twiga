@@ -11,7 +11,6 @@ from langchain_core.messages import (
 )
 from langchain_core.messages.base import BaseMessage
 
-from app.clients.agent_modes import active_prompt_variables
 from app.clients.whatsapp_client import whatsapp_client
 from app.config import Prompt, settings
 from app.database.db import create_new_message_by_fields, get_user_message_history
@@ -50,6 +49,7 @@ GenerateResponseResult = list[Message] | BufferedResponse | PreparationFailed | 
 # WhatsApp Flows are gone, but old history still holds these bookkeeping rows;
 # keep hiding them from the model
 _FLOW_MARKER_PREFIXES = ("[FLOW_SENT]", "[FLOW_COMPLETED]")
+_NAME_NOT_PROVIDED = "not provided yet"
 
 
 class ClientBase(ABC):
@@ -129,7 +129,6 @@ class ClientBase(ABC):
         user: User,
         processor: MessageProcessor,
         prompt: Prompt = Prompt.TWIGA_AGENT_SYSTEM,
-        prompt_variables: Optional[dict[str, str]] = None,
     ) -> tuple[Optional[list[BaseMessage]], Optional[list[Message]]]:
         """
         Preprocess messages: validate, build API messages, check character limits.
@@ -138,7 +137,6 @@ class ClientBase(ABC):
             user: User object for context
             processor: MessageProcessor with pending messages
             prompt: Prompt to use for system message
-            prompt_variables: Values for the prompt placeholders (default: active mode)
 
         Returns:
             Tuple of (api_messages, None) if successful
@@ -155,7 +153,6 @@ class ClientBase(ABC):
             user=user,
             messages_to_process=messages_to_process,
             prompt=prompt,
-            prompt_variables=prompt_variables,
         )
 
         # Check character limits
@@ -185,7 +182,6 @@ class ClientBase(ABC):
         user: User,
         messages_to_process: list[Message],
         prompt: Prompt = Prompt.TWIGA_AGENT_SYSTEM,
-        prompt_variables: Optional[dict[str, str]] = None,
     ) -> list[BaseMessage]:
         """Build the API messages from DB history + new messages"""
 
@@ -193,7 +189,7 @@ class ClientBase(ABC):
         history = await get_user_message_history(user.id)
 
         formatted_messages = self._format_messages(
-            messages_to_process, history, user, prompt, prompt_variables
+            messages_to_process, history, user, prompt
         )
 
         # Convert to LangChain BaseMessage objects
@@ -282,17 +278,13 @@ class ClientBase(ABC):
         return ordered_chunk_ids
 
     @staticmethod
-    def _render_system_prompt(
-        user: User,
-        prompt: Prompt,
-        prompt_variables: Optional[dict[str, str]] = None,
-    ) -> str:
-        variables = (
-            prompt_variables
-            if prompt_variables is not None
-            else active_prompt_variables(user)
+    def _render_system_prompt(user: User, prompt: Prompt) -> str:
+        """Every system prompt gets the teacher's name and classes, as data."""
+        return prompt_manager.format_prompt(
+            name=prompt.value,
+            user_name=user.name or _NAME_NOT_PROVIDED,
+            class_info=user.formatted_class_info,
         )
-        return prompt_manager.format_prompt(name=prompt.value, **variables)
 
     @staticmethod
     def _format_messages(
@@ -300,7 +292,6 @@ class ClientBase(ABC):
         database_messages: Optional[list[Message]],
         user: User,
         prompt: Prompt,
-        prompt_variables: Optional[dict[str, str]] = None,
     ) -> list[dict]:
         """
         Format messages for the API, removing duplicates between new messages and database history.
@@ -309,9 +300,7 @@ class ClientBase(ABC):
         formatted_messages = [
             {
                 "role": MessageRole.system,
-                "content": ClientBase._render_system_prompt(
-                    user, prompt, prompt_variables
-                ),
+                "content": ClientBase._render_system_prompt(user, prompt),
             }
         ]
 

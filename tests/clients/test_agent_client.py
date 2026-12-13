@@ -490,7 +490,7 @@ async def test_onboarding_mode_offers_only_profile_tools(
 
     request = mock_request.await_args
     assert _tool_names(request) == {tool.value for tool in PROFILE_TOOLS}
-    assert "Still missing: classes" in request.kwargs["messages"][0].content
+    assert "Classes: No classes assigned" in request.kwargs["messages"][0].content
     assert request.kwargs["metadata"]["mode"] == "onboarding"
 
 

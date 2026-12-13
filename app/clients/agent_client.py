@@ -196,9 +196,7 @@ class AgentClient(ClientBase):
             self.logger.warning("User disappeared while refreshing the agent context.")
             return user
         api_messages[0] = SystemMessage(
-            content=self._render_system_prompt(
-                fresh_user, config.prompt, config.prompt_variables(fresh_user)
-            )
+            content=self._render_system_prompt(fresh_user, config.prompt)
         )
         return fresh_user
 
@@ -265,7 +263,6 @@ class AgentClient(ClientBase):
                             user=user,
                             processor=processor,
                             prompt=config.prompt,
-                            prompt_variables=config.prompt_variables(user),
                         )
 
                         if error_messages:

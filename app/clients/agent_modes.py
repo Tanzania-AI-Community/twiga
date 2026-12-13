@@ -1,23 +1,17 @@
 """Which prompt and tools the agent uses for a teacher.
 
-A mode is a (system prompt, allowed tools, prompt variables) triple chosen
-from the teacher's state. It is the single place that decides what the model
-can do: onboarding teachers only get the profile tools.
+A mode is a (system prompt, allowed tools) pair chosen from the teacher's
+state. It is the single place that decides what the model can do: onboarding
+teachers only get the profile tools.
 """
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 
 from app.config import Prompt
 from app.database.enums import UserState
 from app.database.models import User
-from app.services.profile.models import missing_fields
 from app.tools.registry import CURRICULUM_TOOLS, PROFILE_TOOLS, ToolName
-
-_NAME_NOT_PROVIDED = "not provided yet"
-
-PromptVariables = Callable[[User], dict[str, str]]
 
 
 class AgentMode(str, Enum):
@@ -30,25 +24,6 @@ class AgentModeConfig:
     mode: AgentMode
     prompt: Prompt
     tools: frozenset[ToolName]
-    prompt_variables: PromptVariables
-
-
-def active_prompt_variables(user: User) -> dict[str, str]:
-    return {
-        "user_name": user.name or _NAME_NOT_PROVIDED,
-        "class_info": user.formatted_class_info,
-    }
-
-
-def onboarding_prompt_variables(user: User) -> dict[str, str]:
-    return {
-        "user_name": user.name or _NAME_NOT_PROVIDED,
-        "current_profile": (
-            f"Name: {user.name or _NAME_NOT_PROVIDED}\n"
-            f"Classes: {user.formatted_class_info}"
-        ),
-        "missing_fields": ", ".join(missing_fields(user)) or "nothing",
-    }
 
 
 MODE_CONFIGS: dict[AgentMode, AgentModeConfig] = {
@@ -56,13 +31,11 @@ MODE_CONFIGS: dict[AgentMode, AgentModeConfig] = {
         mode=AgentMode.onboarding,
         prompt=Prompt.TWIGA_ONBOARDING_SYSTEM,
         tools=PROFILE_TOOLS,
-        prompt_variables=onboarding_prompt_variables,
     ),
     AgentMode.active: AgentModeConfig(
         mode=AgentMode.active,
         prompt=Prompt.TWIGA_AGENT_SYSTEM,
         tools=CURRICULUM_TOOLS | PROFILE_TOOLS,
-        prompt_variables=active_prompt_variables,
     ),
 }
 

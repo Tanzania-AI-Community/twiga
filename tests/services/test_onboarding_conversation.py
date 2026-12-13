@@ -217,8 +217,8 @@ async def test_teacher_onboards_by_chatting(store: FakeStore) -> None:
     }
     assert _tool_results(store)[-1]["rejected"] == []
     # The reply after the rename already saw the saved name in the prompt
-    assert "Name: Luke Nuru" in prompts_seen[1]
-    assert "Still missing: classes" in prompts_seen[1]
+    assert "<teacher_name>Luke Nuru</teacher_name>" in prompts_seen[1]
+    assert "Classes: No classes assigned" in prompts_seen[1]
     assert not agent_client._processors  # no idle processor left behind
 
 
