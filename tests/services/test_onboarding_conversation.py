@@ -26,6 +26,7 @@ from app.database.models import Class, Message, Subject, TeacherClass, User
 from app.services.profile.catalog import Catalog, CatalogCache
 from app.services.state_service import StateHandler
 from app.tools.registry import ToolName
+from app.utils.string_manager import StringCategory, strings
 
 WA_ID = "255700000042"
 USER_ID = 42
@@ -103,6 +104,10 @@ class FakeStore:
         if is_present_in_conversation is not None:
             message.is_present_in_conversation = is_present_in_conversation
 
+    async def hide_history(self, user_id: int) -> None:
+        for message in self.messages:
+            message.is_present_in_conversation = False
+
     async def history(self, user_id: int, limit: int = 10) -> list[Message]:
         return [m for m in self.messages if m.is_present_in_conversation][-limit:]
 
@@ -117,6 +122,7 @@ def store() -> Iterator[FakeStore]:
         patch("app.database.db.create_new_message_by_fields", store.create_message),
         patch("app.database.db.create_new_messages", store.create_messages),
         patch("app.database.db.update_message", store.update_message),
+        patch("app.database.db.hide_conversation_history", store.hide_history),
         patch("app.clients.client_base.get_user_message_history", store.history),
         patch(
             "app.clients.client_base.create_new_message_by_fields",
@@ -274,3 +280,29 @@ async def test_rejected_image_never_reaches_a_later_turn(store: FakeStore) -> No
     assert len(requests) == 1  # the image itself never reached the agent
     assert "my timetable" not in requests[0]
     assert "Image not yet interpreted" not in requests[0]
+
+
+async def test_nothing_sent_before_the_intro_reaches_the_model(
+    store: FakeStore,
+) -> None:
+    """An approved teacher's earlier messages predate the privacy notice."""
+    store.state = UserState.approved
+    await store.create_message(
+        user_id=USER_ID,
+        role=MessageRole.user,
+        content="Hi, I'm Ali from Moshi Secondary",
+        is_present_in_conversation=True,
+    )
+    await StateHandler().handle_new_approved_user(store.user())
+    requests: list[str] = []
+
+    async def scripted_llm(**kwargs):
+        requests.append(_llm_contents(kwargs))
+        return AIMessage(content="What should I call you?")
+
+    with patch("app.clients.agent_client.async_llm_request", scripted_llm):
+        await _teacher_says(store, "hello")
+
+    assert store.state == UserState.onboarding
+    assert "Moshi" not in requests[0]
+    assert strings.get_string(StringCategory.ONBOARDING, "intro") in requests[0]

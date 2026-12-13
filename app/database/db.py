@@ -333,6 +333,20 @@ async def update_message(
         setattr(message, field, value)
 
 
+async def hide_conversation_history(user_id: int) -> None:
+    """Hide every message the user has so far from the model's history."""
+    async with get_session() as session:
+        try:
+            await session.execute(
+                update(Message)
+                .where(Message.user_id == user_id)  # type: ignore
+                .values(is_present_in_conversation=False)
+            )
+        except Exception as e:
+            logger.error(f"Failed to hide history for user {user_id}: {str(e)}")
+            raise Exception(f"Failed to hide conversation history: {str(e)}")
+
+
 async def create_new_message_by_fields(
     *,
     user_id: int,

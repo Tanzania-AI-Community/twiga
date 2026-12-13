@@ -154,6 +154,10 @@ async def test_handle_new_approved_user_sends_intro_and_keeps_onboarding_new() -
             AsyncMock(return_value=user),
         ),
         patch(
+            "app.services.state_service.db.hide_conversation_history",
+            AsyncMock(),
+        ) as mock_hide_history,
+        patch(
             "app.services.onboarding_service.whatsapp_client.send_message",
             AsyncMock(return_value=True),
         ) as mock_send_message,
@@ -171,6 +175,7 @@ async def test_handle_new_approved_user_sends_intro_and_keeps_onboarding_new() -
     assert response.status_code == 200
     assert user.state == UserState.onboarding
     assert user.onboarding_state == OnboardingState.new
+    mock_hide_history.assert_awaited_once_with(user.id)
     mock_send_message.assert_awaited_once_with(user.wa_id, intro)
     mock_send_template_message.assert_not_awaited()
     assert mock_create_message_by_fields.await_args.kwargs == {
@@ -230,6 +235,10 @@ async def test_new_user_in_production_gets_intro_and_first_message_is_not_saved(
         patch(
             "app.services.state_service.db.update_user",
             AsyncMock(side_effect=lambda user: user),
+        ),
+        patch(
+            "app.services.state_service.db.hide_conversation_history",
+            AsyncMock(),
         ),
         patch(
             "app.services.state_service.db.create_new_message_by_fields",

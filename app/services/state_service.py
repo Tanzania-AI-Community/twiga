@@ -262,6 +262,9 @@ class StateHandler:
             user.state = UserState.onboarding
             await db.update_user(user)
 
+            # Nothing written before the privacy notice may reach the model
+            assert user.id is not None
+            await db.hide_conversation_history(user.id)
             await onboarding_client.send_intro(user)
 
             self.logger.info(f"User {user.wa_id} approved and moved to onboarding")
