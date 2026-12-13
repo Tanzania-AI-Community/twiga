@@ -248,8 +248,8 @@ def _fill_profile_enums(tool: dict[str, Any], catalog: Catalog) -> None:
     if tool["function"]["name"] != ToolName.update_my_classes.value:
         return
     class_item = tool["function"]["parameters"]["properties"]["classes"]["items"]
-    class_item["properties"]["subject"]["enum"] = catalog.subject_enum()
-    class_item["properties"]["forms"]["items"]["enum"] = catalog.form_enum()
+    class_item["properties"]["subject"]["enum"] = catalog.subject_labels()
+    class_item["properties"]["forms"]["items"]["enum"] = catalog.form_labels()
 
 
 def get_tools_metadata(

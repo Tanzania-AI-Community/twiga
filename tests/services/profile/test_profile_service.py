@@ -8,14 +8,14 @@ from app.database.enums import GradeLevel, SubjectName
 from app.database.models import User
 from app.services.profile.catalog import Catalog
 from app.services.profile.errors import ProfileErrorCode, ProfileUpdateError
-from app.services.profile.models import SubjectForms
 from app.services.profile.service import ProfileService
 
 UserFactory = Callable[..., User]
 
 
-def forms(subject: SubjectName, *grades: GradeLevel) -> SubjectForms:
-    return SubjectForms(subject=subject, grades=frozenset(grades))
+def item(subject: str, *forms: str) -> dict:
+    """One entry of the model's `classes` argument."""
+    return {"subject": subject, "forms": list(forms)}
 
 
 @dataclass
@@ -38,8 +38,12 @@ def fake_db() -> Iterator[FakeDb]:
 
 
 @pytest.fixture
-def service(catalog: Catalog) -> ProfileService:
-    return ProfileService(catalog_provider=AsyncMock(return_value=catalog))
+def service(catalog: Catalog) -> Iterator[ProfileService]:
+    with patch(
+        "app.services.profile.service.available_catalog",
+        AsyncMock(return_value=catalog),
+    ):
+        yield ProfileService()
 
 
 def _given(fake_db: FakeDb, before: User, after: User | None = None) -> None:
@@ -87,8 +91,8 @@ async def test_replace_saves_exactly_the_requested_classes(
     snapshot = await service.update_classes(
         make_user([101, 301]),
         [
-            forms(SubjectName.geography, GradeLevel.os1, GradeLevel.os2),
-            forms(SubjectName.english, GradeLevel.os1),
+            item("geography", "Form 1", "Form 2"),
+            item("english", "Form 1"),
         ],
     )
 
@@ -109,7 +113,7 @@ async def test_replace_is_idempotent_and_skips_unchanged_write(
 
     await service.update_classes(
         make_user([101, 102]),
-        [forms(SubjectName.geography, GradeLevel.os1, GradeLevel.os2)],
+        [item("geography", "Form 1", "Form 2")],
     )
 
     fake_db.set_teacher_classes.assert_not_awaited()
@@ -123,11 +127,11 @@ async def test_saves_valid_subjects_and_reports_unsupported_ones(
     snapshot = await service.update_classes(
         make_user(),
         [
-            forms(SubjectName.geography, GradeLevel.os2),
-            forms(SubjectName.english, GradeLevel.os2),
-            forms(SubjectName.commerce, GradeLevel.os2),  # in the enum, no classes
+            item("geography", "Form 2"),
+            item("english", "Form 2"),
+            item("commerce", "Form 2"),  # a real subject without classes
+            item("French", "Form 2"),  # not a subject label at all
         ],
-        unrecognized=["French"],
     )
 
     assert fake_db.set_teacher_classes.await_args.args[1] == [102, 202]
@@ -140,11 +144,11 @@ async def test_only_unsupported_subjects_raises_unknown_subject(
     _given(fake_db, make_user())
 
     with pytest.raises(ProfileUpdateError) as error:
-        await service.update_classes(make_user(), [], unrecognized=["French"])
+        await service.update_classes(make_user(), [item("French", "Form 1")])
 
     assert error.value.code is ProfileErrorCode.unknown_subject
     assert "French" in error.value.detail
-    assert "Geography" in error.value.detail  # lists what is available
+    assert "geography" in error.value.detail  # lists the labels to use
     fake_db.set_teacher_classes.assert_not_awaited()
 
 
@@ -154,9 +158,7 @@ async def test_unavailable_form_raises_class_unavailable(
     _given(fake_db, make_user())
 
     with pytest.raises(ProfileUpdateError) as error:
-        await service.update_classes(
-            make_user(), [forms(SubjectName.geography, GradeLevel.as1)]
-        )
+        await service.update_classes(make_user(), [item("geography", "Form 5")])
 
     assert error.value.code is ProfileErrorCode.class_unavailable
     assert error.value.detail == "Not available yet: Geography Form 5."
@@ -168,7 +170,7 @@ async def test_subject_without_forms_asks_for_forms(
     _given(fake_db, make_user())
 
     with pytest.raises(ProfileUpdateError) as error:
-        await service.update_classes(make_user(), [forms(SubjectName.geography)])
+        await service.update_classes(make_user(), [item("geography")])
 
     assert error.value.code is ProfileErrorCode.missing_forms
     assert "Geography" in error.value.detail
@@ -195,10 +197,10 @@ async def test_over_subject_limit_writes_nothing(
         await service.update_classes(
             make_user(),
             [
-                forms(SubjectName.geography, GradeLevel.os1),
-                forms(SubjectName.english, GradeLevel.os1),
-                forms(SubjectName.history, GradeLevel.os3),
-                forms(SubjectName.physics, GradeLevel.os4),
+                item("geography", "Form 1"),
+                item("english", "Form 1"),
+                item("history", "Form 3"),
+                item("physics", "Form 4"),
             ],
         )
 
@@ -251,7 +253,7 @@ async def test_refused_update_is_counted_with_its_code(
         patch("app.services.profile.service.record_profile_update") as record,
         pytest.raises(ProfileUpdateError),
     ):
-        await service.update_classes(make_user(), [forms(SubjectName.geography)])
+        await service.update_classes(make_user(), [item("geography")])
 
     record.assert_called_once_with("classes", "missing_forms")
 

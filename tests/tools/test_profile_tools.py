@@ -9,7 +9,6 @@ from app.services.profile import (
     ProfileErrorCode,
     ProfileSnapshot,
     ProfileUpdateError,
-    SubjectForms,
 )
 from app.tools.registry import CURRICULUM_TOOLS, PROFILE_TOOLS, ToolName
 from app.tools.tool_code.update_my_classes.main import update_my_classes
@@ -56,7 +55,7 @@ async def test_update_my_name_returns_error_payload() -> None:
     assert result == {"ok": False, "error": "invalid_name", "detail": "Letters only."}
 
 
-async def test_update_my_classes_parses_and_delegates() -> None:
+async def test_update_my_classes_delegates_to_the_service() -> None:
     with patch(
         "app.tools.tool_code.update_my_classes.main.profile_service.update_classes",
         AsyncMock(return_value=SNAPSHOT),
@@ -68,9 +67,7 @@ async def test_update_my_classes_parses_and_delegates() -> None:
         )
 
     update_classes.assert_awaited_once_with(
-        USER,
-        (SubjectForms(SubjectName.geography, frozenset({GradeLevel.os2})),),
-        unrecognized=(),
+        USER, [{"subject": "geography", "forms": ["Form 2"]}]
     )
     assert result["ok"] is True
 

@@ -23,7 +23,7 @@ from app.database.enums import (
     UserState,
 )
 from app.database.models import Class, Message, Subject, TeacherClass, User
-from app.services.profile.catalog import Catalog, CatalogCache
+from app.services.profile.catalog import Catalog
 from app.services.state_service import StateHandler
 from app.tools.registry import ToolName
 from app.utils.string_manager import StringCategory, strings
@@ -129,8 +129,12 @@ def store() -> Iterator[FakeStore]:
             store.create_message,
         ),
         patch(
-            "app.services.profile.catalog.catalog_cache",
-            CatalogCache(loader=AsyncMock(return_value=CATALOG)),
+            "app.clients.agent_client.available_catalog",
+            AsyncMock(return_value=CATALOG),
+        ),
+        patch(
+            "app.services.profile.service.available_catalog",
+            AsyncMock(return_value=CATALOG),
         ),
         patch.object(whatsapp_client, "send_message", AsyncMock(return_value=True)),
     ):

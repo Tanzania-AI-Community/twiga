@@ -1,15 +1,15 @@
 """The only writer of a teacher's name and classes."""
 
 import logging
-from collections.abc import Awaitable, Callable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from typing import Literal
+from typing import Any, Literal
 
 import app.database.db as db
 from app.database.enums import GradeLevel, SubjectName
 from app.database.models import User
 from app.monitoring.metrics import record_profile_update
-from app.services.profile.catalog import Catalog, available_catalog
+from app.services.profile.catalog import Catalog, available_catalog, parse_classes
 from app.services.profile.class_math import build_class_info, check_limits
 from app.services.profile.errors import ProfileErrorCode, ProfileUpdateError
 from app.services.profile.models import ProfileSnapshot, SubjectForms
@@ -17,7 +17,6 @@ from app.services.profile.name_rules import validate_name
 
 logger = logging.getLogger(__name__)
 
-_MAX_REJECTED_LABEL_LENGTH = 40
 _GRADE_ORDER = list(GradeLevel)
 
 
@@ -26,12 +25,6 @@ def _subject_label(subject: SubjectName) -> str:
 
 
 class ProfileService:
-    def __init__(
-        self,
-        catalog_provider: Callable[[], Awaitable[Catalog]] = available_catalog,
-    ):
-        self._catalog_provider = catalog_provider
-
     async def set_name(self, user: User, raw_name: str) -> ProfileSnapshot:
         with self._logged_update(user, field="name", action="set"):
             user.name = validate_name(raw_name)
@@ -39,25 +32,19 @@ class ProfileService:
         return await self.snapshot(user)
 
     async def update_classes(
-        self,
-        user: User,
-        requested: Sequence[SubjectForms],
-        unrecognized: Sequence[str] = (),
+        self, user: User, classes: Iterable[Mapping[str, Any]] | None
     ) -> ProfileSnapshot:
-        """Replace the teacher's classes with `requested`; return the new profile.
+        """Replace the teacher's classes with `classes`; return the new profile.
 
-        Replacing is idempotent, so a re-run turn cannot change the result.
-        `unrecognized` holds subject names the caller could not map to a
-        `SubjectName`; they are reported back as rejected.
+        `classes` is the model's `[{"subject": ..., "forms": [...]}]`. Replacing
+        is idempotent, so a re-run turn cannot change the result.
         """
         with self._logged_update(user, field="classes", action="replace"):
-            catalog = await self._catalog_provider()
+            catalog = await available_catalog()
+            requested, rejected_subjects = parse_classes(classes)
             fresh_user = await self._reload(user)
             current = frozenset(tc.class_id for tc in fresh_user.taught_classes or [])
 
-            rejected_subjects = [
-                label[:_MAX_REJECTED_LABEL_LENGTH] for label in unrecognized
-            ]
             rejected_classes: list[str] = []
             target = self._ids_to_save(
                 catalog, requested, rejected_subjects, rejected_classes
@@ -121,7 +108,7 @@ class ProfileService:
             return ProfileUpdateError(
                 ProfileErrorCode.unknown_subject,
                 f"Not available yet: {', '.join(rejected_subjects)}. "
-                f"Available subjects: {catalog.readable_subjects()}.",
+                f"Available subjects: {', '.join(catalog.subject_labels())}.",
             )
         return ProfileUpdateError(
             ProfileErrorCode.missing_forms,
