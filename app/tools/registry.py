@@ -26,8 +26,10 @@ class ToolName(str, Enum):
     update_my_classes = "update_my_classes"
 
 
-# Tools that change the teacher's own profile; they need the subject catalog
+# Tools that change the teacher's own profile
 PROFILE_TOOLS = frozenset({ToolName.update_my_name, ToolName.update_my_classes})
+# Tools whose schema and validation need the subject catalog
+CATALOG_TOOLS = frozenset({ToolName.update_my_classes})
 CURRICULUM_TOOLS = frozenset(ToolName) - PROFILE_TOOLS
 
 
@@ -274,13 +276,13 @@ def get_tools_metadata(
         available_classes: JSON string mapping class names to their IDs
             e.g. '{"Geography Form 2": 1}'
         allowed: The tools the current agent mode may use (default: all)
-        catalog: Subjects and forms for the profile tools. Without a catalog
-            (or with an empty one) the profile tools are left out.
+        catalog: Subjects and forms for `update_my_classes`. Without a catalog
+            (or with an empty one) the catalog tools are left out.
     """
     try:
         allowed_names = {tool.value for tool in (allowed or frozenset(ToolName))}
         if catalog is None or not catalog.classes:
-            allowed_names -= {tool.value for tool in PROFILE_TOOLS}
+            allowed_names -= {tool.value for tool in CATALOG_TOOLS}
 
         # Deep copy so the enums never leak into the shared definitions
         tools = [

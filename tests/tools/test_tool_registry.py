@@ -5,6 +5,7 @@ import pytest
 from app.database.enums import GradeLevel, SubjectName
 from app.services.profile import Catalog
 from app.tools.registry import (
+    CATALOG_TOOLS,
     CURRICULUM_TOOLS,
     PROFILE_TOOLS,
     TOOL_FUNCTION_MAP,
@@ -52,10 +53,13 @@ def test_filters_to_allowed_tools() -> None:
 
 
 @pytest.mark.parametrize("catalog", [None, Catalog(classes={})])
-def test_profile_tools_are_left_out_without_a_catalog(catalog) -> None:
+def test_only_catalog_tools_are_left_out_without_a_catalog(catalog) -> None:
     tools = get_tools_metadata(CLASSES, catalog=catalog)
 
-    assert _names(tools) == {tool.value for tool in CURRICULUM_TOOLS}
+    assert _names(tools) == {tool.value for tool in ToolName} - {
+        tool.value for tool in CATALOG_TOOLS
+    }
+    assert ToolName.update_my_name.value in _names(tools)
 
 
 def test_profile_enums_come_from_the_catalog() -> None:

@@ -496,27 +496,35 @@ async def test_onboarding_mode_offers_only_profile_tools(
 
 
 @pytest.mark.asyncio
-async def test_catalog_failure_keeps_teaching_tools_and_drops_profile_tools(
-    message_history_session,
+@pytest.mark.parametrize(
+    ("mode", "expected_tools"),
+    [
+        (AgentMode.active, CURRICULUM_TOOLS | {ToolName.update_my_name}),
+        # A new teacher can still save their name during a catalog outage
+        (AgentMode.onboarding, frozenset({ToolName.update_my_name})),
+    ],
+)
+async def test_catalog_failure_drops_only_the_catalog_tools(
+    message_history_session, mode: AgentMode, expected_tools: frozenset[ToolName]
 ) -> None:
     client = AgentClient()
-    (incoming,) = _save_history(message_history_session, "Explain erosion")
+    (incoming,) = _save_history(message_history_session, "Hello")
 
     with (
         patch(
             "app.clients.agent_client.async_llm_request",
-            AsyncMock(return_value=AIMessage(content="Erosion is...")),
+            AsyncMock(return_value=AIMessage(content="Hi!")),
         ) as mock_request,
         patch(
             "app.clients.agent_client.available_catalog",
             AsyncMock(side_effect=RuntimeError("db down")),
         ),
     ):
-        response = await client.generate_response(_make_user(), incoming)
+        response = await client.generate_response(_make_user(), incoming, mode=mode)
 
     assert isinstance(response, list)
     assert _tool_names(mock_request.await_args) == {
-        tool.value for tool in CURRICULUM_TOOLS
+        tool.value for tool in expected_tools
     }
 
 

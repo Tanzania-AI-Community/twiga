@@ -21,7 +21,7 @@ from app.clients.client_base import (
 from app.config import llm_settings
 from app.database.models import Message, User
 from app.services.profile import Catalog, available_catalog
-from app.tools.registry import PROFILE_TOOLS, ToolName
+from app.tools.registry import CATALOG_TOOLS, PROFILE_TOOLS, ToolName
 from app.utils.llm_utils import async_llm_request
 from app.utils.prompt_manager import prompt_manager
 
@@ -160,19 +160,19 @@ class AgentClient(ClientBase):
         return self._llm_response_to_message(final_llm_response, user.id)
 
     async def _load_turn_tools(self, config: AgentModeConfig) -> TurnTools:
-        """Resolve the tools for this turn; profile tools need the catalog."""
-        if not config.tools & PROFILE_TOOLS:
+        """Resolve the tools for this turn; catalog tools need the catalog."""
+        if not config.tools & CATALOG_TOOLS:
             return TurnTools(config=config, allowed=config.tools, catalog=None)
         try:
             catalog = await available_catalog()
         except Exception as e:
-            # Teaching help must keep working even if the catalog cannot load
+            # Everything that does not need the catalog keeps working
             self.logger.warning(
-                "Subject catalog unavailable, profile tools disabled this turn: %s",
+                "Subject catalog unavailable, catalog tools disabled this turn: %s",
                 type(e).__name__,
             )
             return TurnTools(
-                config=config, allowed=config.tools - PROFILE_TOOLS, catalog=None
+                config=config, allowed=config.tools - CATALOG_TOOLS, catalog=None
             )
         return TurnTools(config=config, allowed=config.tools, catalog=catalog)
 
