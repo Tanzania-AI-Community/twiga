@@ -179,7 +179,7 @@
       ],
       "title": "Profile Updates by Result (last hour)",
       "type": "timeseries",
-      "description": "Name and class saves requested by the agent. A rising share of non-ok results usually means a model or prompt regression; unknown_subject shows demand for subjects that are not available yet."
+      "description": "Name and class saves requested by the agent. A rising share of non-ok results usually means a model or prompt regression; unavailable shows demand for subjects and forms that are not offered yet."
     }
   ],
   "refresh": "30s",

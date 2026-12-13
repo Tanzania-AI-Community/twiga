@@ -6,8 +6,8 @@ def _count(field: str, result: str) -> float:
 
 
 def test_record_profile_update_increments_the_labelled_counter() -> None:
-    before = _count("classes", "unknown_subject")
+    before = _count("classes", "unavailable")
 
-    record_profile_update("classes", "unknown_subject")
+    record_profile_update("classes", "unavailable")
 
-    assert _count("classes", "unknown_subject") == before + 1
+    assert _count("classes", "unavailable") == before + 1
