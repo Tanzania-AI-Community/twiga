@@ -8,6 +8,7 @@ the database are faked.
 import json
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -15,6 +16,11 @@ from langchain_core.messages import AIMessage
 
 from app.clients.agent_client import agent_client
 from app.clients.whatsapp_client import whatsapp_client
+from app.database.db import (
+    ConversationSummarySnapshot,
+    SummarySource,
+    is_summary_source_eligible,
+)
 from app.database.enums import (
     GradeLevel,
     MessageRole,
@@ -23,11 +29,13 @@ from app.database.enums import (
     UserState,
 )
 from app.database.models import Class, Message, Subject, TeacherClass, User
+from app.services.conversation_summary_service import ConversationSummaryService
 from app.services.profile.catalog import Catalog
 from app.services.state_service import StateHandler
 from app.tools.registry import ToolName
 from app.utils.string_manager import StringCategory, strings
 
+_STARTED = datetime(2026, 4, 1, tzinfo=timezone.utc)
 WA_ID = "255700000042"
 USER_ID = 42
 CLASSES = {
@@ -90,7 +98,12 @@ class FakeStore:
         self.class_ids, self.class_info = list(class_ids), class_info
 
     async def create_message(self, **fields) -> Message:
-        message = Message(**fields)
+        # The database assigns both, and the summary layer requires them
+        message = Message(
+            id=len(self.messages) + 1,
+            created_at=_STARTED + timedelta(seconds=len(self.messages)),
+            **fields,
+        )
         self.messages.append(message)
         return message
 
@@ -108,8 +121,16 @@ class FakeStore:
         for message in self.messages:
             message.is_present_in_conversation = False
 
-    async def history(self, user_id: int, limit: int = 10) -> list[Message]:
-        return [m for m in self.messages if m.is_present_in_conversation][-limit:]
+    async def summary_snapshot(self, user_id: int) -> ConversationSummarySnapshot:
+        """Every visible message, as the summary layer reads it (nothing compacted)."""
+        sources = tuple(
+            SummarySource(m.id, m.role, m.content or "", m.created_at)
+            for m in self.messages
+            if is_summary_source_eligible(m)
+        )
+        return ConversationSummarySnapshot(
+            user_id, None, 1, "", 0, 0, (), frozenset(), sources
+        )
 
 
 @pytest.fixture
@@ -123,7 +144,13 @@ def store() -> Iterator[FakeStore]:
         patch("app.database.db.create_new_messages", store.create_messages),
         patch("app.database.db.update_message", store.update_message),
         patch("app.database.db.hide_conversation_history", store.hide_history),
-        patch("app.clients.client_base.get_user_message_history", store.history),
+        patch(
+            "app.database.db.get_conversation_summary_snapshot", store.summary_snapshot
+        ),
+        patch(
+            "app.clients.client_base.conversation_summary_service",
+            ConversationSummaryService(counter=len),
+        ),
         patch(
             "app.clients.client_base.create_new_message_by_fields",
             store.create_message,
