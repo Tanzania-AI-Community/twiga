@@ -70,9 +70,7 @@ class ImageInterpreter:
         messages = [
             {
                 "role": "system",
-                "content": prompt_manager.get_active_prompt(
-                    Prompt.IMAGE_INTERPRETER_SYSTEM
-                )
+                "content": prompt_manager.get_prompt(Prompt.IMAGE_INTERPRETER_SYSTEM)
                 + "\nJSON schema:\n"
                 + json.dumps(ImageInterpretation.model_json_schema()),
             },

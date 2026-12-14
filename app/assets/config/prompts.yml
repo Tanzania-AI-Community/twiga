@@ -1,158 +1,25 @@
+# Prompt name -> file under app/assets/prompts/. Edit the file in place; git keeps
+# the history, and traces record a fingerprint of the text that was used.
 prompts:
-  twiga_agent_system:
-    path: twiga/system
-    active_version: v0.2
-    versions:
-      v0.0:
-        description: "Baseline version."
-      v0.1:
-        description: "Search course material first for curriculum content and accept multilingual input while responding in English."
-      v0.2:
-        description: "Conversational profile updates (name, subjects, forms) with fixed refusal for other account changes; teacher name rendered as data."
-
-  twiga_onboarding_system:
-    path: twiga/onboarding/system
-    active_version: v0.0
-    versions:
-      v0.0:
-        description: "Collect the teacher's name, subjects and forms conversationally; profile tools only."
-
-  image_interpreter_system:
-    path: image_interpreter/system
-    active_version: v0.0
-    versions:
-      v0.0:
-        description: "Faithful image extraction with categorical readability; no solving."
-
-  equation_solver_system:
-    path: equation_solver/standard/system
-    active_version: v0.0
-    versions:
-      v0.0:
-        description: "Baseline version."
-
-  equation_solver_system_concise:
-    path: equation_solver/concise/system
-    active_version: v0.0
-    versions:
-      v0.0:
-        description: "Baseline version."
-
-  equation_solver_user:
-    path: equation_solver/standard/user
-    active_version: v0.0
-    versions:
-      v0.0:
-        description: "Baseline version."
-
-  equation_solver_user_concise:
-    path: equation_solver/concise/user
-    active_version: v0.0
-    versions:
-      v0.0:
-        description: "Baseline version."
-
-  exercise_generator_system:
-    path: exercise_generator/system
-    active_version: v0.0
-    versions:
-      v0.0:
-        description: "Baseline version."
-
-  exercise_generator_user:
-    path: exercise_generator/user
-    active_version: v0.0
-    versions:
-      v0.0:
-        description: "Baseline version."
-
-  exam_generator_system:
-    path: exam_generator/standard/system
-    active_version: v0.0
-    versions:
-      v0.0:
-        description: "Baseline version."
-
-  exam_generator_user:
-    path: exam_generator/standard/user
-    active_version: v0.0
-    versions:
-      v0.0:
-        description: "Baseline version."
-
-  exam_generator_validator_system:
-    path: exam_generator/validator/system
-    active_version: v0.0
-    versions:
-      v0.0:
-        description: "Baseline version."
-
-  exam_generator_validator_user:
-    path: exam_generator/validator/user
-    active_version: v0.0
-    versions:
-      v0.0:
-        description: "Baseline version."
-
-  lesson_plan_core_system:
-      path: lesson_plan/core/system
-      active_version: v0.0
-      versions:
-        v0.0:
-          description: "Baseline version."
-
-  lesson_plan_core_user:
-      path: lesson_plan/core/user
-      active_version: v0.0
-      versions:
-        v0.0:
-          description: "Baseline version."
-
-  lesson_plan_homework_system:
-      path: lesson_plan/homework/system
-      active_version: v0.0
-      versions:
-        v0.0:
-          description: "Baseline version."
-
-  lesson_plan_homework_user:
-      path: lesson_plan/homework/user
-      active_version: v0.0
-      versions:
-        v0.0:
-          description: "Baseline version."
-
-  lesson_plan_objectives_system:
-      path: lesson_plan/objectives/system
-      active_version: v0.0
-      versions:
-        v0.0:
-          description: "Baseline version."
-
-  lesson_plan_objectives_user:
-      path: lesson_plan/objectives/user
-      active_version: v0.0
-      versions:
-        v0.0:
-          description: "Baseline version."
-
-  conversation_summary_batch_system:
-    path: conversation_summary/batch/system
-    active_version: v0.0
-    versions:
-      v0.0:
-        description: "Summarize original messages as a batch."
-
-  conversation_summary_rollup_system:
-    path: conversation_summary/rollup/system
-    active_version: v0.0
-    versions:
-      v0.0:
-        description: "Summarize selected batches as a replacement rollup."
-
-  conversation_summary_user:
-    path: conversation_summary/user
-    active_version: v0.0
-    versions:
-      v0.0:
-        description: "Batch, rollup and bounded shortening inputs with trusted provenance."
+  twiga_agent_system: twiga/system.txt
+  twiga_onboarding_system: twiga/onboarding/system.txt
+  image_interpreter_system: image_interpreter/system.txt
+  equation_solver_system: equation_solver/standard/system.txt
+  equation_solver_system_concise: equation_solver/concise/system.txt
+  equation_solver_user: equation_solver/standard/user.txt
+  equation_solver_user_concise: equation_solver/concise/user.txt
+  exercise_generator_system: exercise_generator/system.txt
+  exercise_generator_user: exercise_generator/user.txt
+  exam_generator_system: exam_generator/standard/system.txt
+  exam_generator_user: exam_generator/standard/user.txt
+  exam_generator_validator_system: exam_generator/validator/system.txt
+  exam_generator_validator_user: exam_generator/validator/user.txt
+  lesson_plan_core_system: lesson_plan/core/system.txt
+  lesson_plan_core_user: lesson_plan/core/user.txt
+  lesson_plan_homework_system: lesson_plan/homework/system.txt
+  lesson_plan_homework_user: lesson_plan/homework/user.txt
+  lesson_plan_objectives_system: lesson_plan/objectives/system.txt
+  lesson_plan_objectives_user: lesson_plan/objectives/user.txt
+  conversation_summary_batch_system: conversation_summary/batch/system.txt
+  conversation_summary_rollup_system: conversation_summary/rollup/system.txt
+  conversation_summary_user: conversation_summary/user.txt
