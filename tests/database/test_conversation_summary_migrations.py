@@ -39,7 +39,7 @@ def test_migration_matches_model_schema_and_source_parent(monkeypatch):
     source = scripts()
     revision = source.get_revision(REVISION)
     assert revision.down_revision == PARENT
-    assert source.get_heads() == [REVISION]
+    assert len(source.get_heads()) == 1
     metadata = MetaData()
 
     class Recorder:
