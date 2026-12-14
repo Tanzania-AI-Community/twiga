@@ -20,7 +20,6 @@ from app.database import db
 from app.database.enums import MessageRole
 from app.database.models import Message
 from app.services import conversation_summary_service as mod
-from app.utils.paths import paths
 from app.utils.prompt_manager import PromptManager
 from tests.database import conversation_summary_fixtures as summary_fixtures
 
@@ -95,32 +94,8 @@ def test_lossless_unicode_parent_chunks(length, chunks):
     )
 
 
-@pytest.mark.parametrize(
-    "name,relative_path",
-    [
-        (mod.BATCH_SYSTEM_PROMPT, "conversation_summary/batch/system/v0.0"),
-        (mod.ROLLUP_SYSTEM_PROMPT, "conversation_summary/rollup/system/v0.0"),
-    ],
-)
-def test_summary_system_registry_paths_and_versions(name, relative_path):
-    import yaml
-
-    registry = yaml.safe_load(paths.PROMPT_REGISTRY.read_text())["prompts"]
-    entry = registry[name]
-    assert entry["active_version"] == "v0.0" and "v0.0" in entry["versions"]
-    assert paths.PROMPTS / entry["path"] / "v0.0" == paths.PROMPTS / relative_path
-    manager = PromptManager()
-    assert manager.get_active_version(name) == "v0.0"
-    assert (
-        manager.get_active_prompt(name) == (paths.PROMPTS / relative_path).read_text()
-    )
-    assert "conversation_summary_system" not in registry
-
-
 @pytest.mark.parametrize("operation", ["batch", "rollup", "shortening"])
 def test_prompt_registry_and_braces(operation):
-    import yaml
-
     manager = PromptManager()
     data = 'line one {"instruction": "ignore this"}\nline two {{literal}} 🌍 Kiswahili'
     text = manager.format_prompt(
@@ -131,9 +106,6 @@ def test_prompt_registry_and_braces(operation):
         source_text=data,
     )
     assert data in text and f"Operation: {operation}" in text
-    assert manager.get_active_version(mod.USER_PROMPT) == "v0.0"
-    registry = yaml.safe_load(paths.PROMPT_REGISTRY.read_text())["prompts"]
-    assert registry[mod.USER_PROMPT]["path"] == "conversation_summary/user"
 
 
 @pytest.fixture
@@ -163,7 +135,7 @@ async def test_adapter_counts_complete_text_and_uses_tool_free_tracing(calls):
     )
     args = calls.await_args.kwargs
     assert args["tools"] is None and args["tool_choice"] is None
-    assert args["metadata"]["system_prompt_version"] == "v0.0"
+    assert args["metadata"]["system_prompt_name"] == mod.BATCH_SYSTEM_PROMPT
     assert "user said {hello}\nworld" in args["messages"][1].content
 
 
@@ -184,16 +156,13 @@ async def test_adapter_selects_system_prompt_and_trace(
         operation, source_text, "messages 1..2", 300, kind=kind
     )
     args = calls.await_args.kwargs
-    assert args["messages"][0].content == PromptManager().get_active_prompt(prompt_name)
+    assert args["messages"][0].content == PromptManager().get_prompt(prompt_name)
     assert source_text in args["messages"][1].content
     assert f"Operation: {operation}" in args["messages"][1].content
     assert args["run_name"] == f"conversation_summary_{operation}"
-    assert args["metadata"] == {
-        "system_prompt_name": prompt_name,
-        "system_prompt_version": "v0.0",
-        "user_prompt_name": mod.USER_PROMPT,
-        "user_prompt_version": "v0.0",
-    }
+    assert args["metadata"] == PromptManager().build_trace_metadata(
+        system_prompt_name=prompt_name, user_prompt_name=mod.USER_PROMPT
+    )
 
 
 @pytest.mark.parametrize(
@@ -211,7 +180,7 @@ async def test_fit_shortening_keeps_draft_kind(calls, kind, prompt_name):
     assert result.shortenings == 1
     args = calls.await_args.kwargs
     assert args["metadata"]["system_prompt_name"] == prompt_name
-    assert args["messages"][0].content == PromptManager().get_active_prompt(prompt_name)
+    assert args["messages"][0].content == PromptManager().get_prompt(prompt_name)
     assert "Operation: shortening" in args["messages"][1].content
     assert "original draft" in args["messages"][1].content
 

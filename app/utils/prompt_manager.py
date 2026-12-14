@@ -1,5 +1,4 @@
-# app/core/prompts.py
-
+import hashlib
 import logging
 
 import yaml
@@ -12,6 +11,8 @@ logger = logging.getLogger(__name__)
 class PromptTemplate:
     def __init__(self, template: str):
         self.template = template
+        # Identifies the exact text in traces, so no version needs to be bumped
+        self.fingerprint = hashlib.sha256(template.encode("utf-8")).hexdigest()[:8]
 
     def format(self, **kwargs) -> str:
         try:
@@ -24,8 +25,7 @@ class PromptTemplate:
 
 class PromptManager:
     def __init__(self):
-        self._prompts: dict[tuple[str, str], PromptTemplate] = {}
-        self._active_versions: dict[str, str] = {}
+        self._prompts: dict[str, PromptTemplate] = {}
         self._load_prompts_from_registry()
 
     def _load_prompts_from_registry(self) -> None:
@@ -38,90 +38,50 @@ class PromptManager:
         with open(paths.PROMPT_REGISTRY, encoding="utf-8") as f:
             data = yaml.safe_load(f)
 
-        registry: dict = data.get("prompts") or {}
+        registry: dict[str, str] = data.get("prompts") or {}
 
         if not registry:
             raise ValueError("No prompts found in registry.")
 
-        for name, config in registry.items():
-            active_version: str = config["active_version"]
-            versions: dict = config.get("versions") or {}
-
-            if active_version not in versions:
-                raise ValueError(
-                    f"Active version '{active_version}' for prompt '{name}' is not declared in versions."
+        for name, relative_path in registry.items():
+            prompt_path = paths.PROMPTS / relative_path
+            if not prompt_path.is_file():
+                raise FileNotFoundError(
+                    f"Prompt file missing for '{name}': {prompt_path}"
                 )
-            self._active_versions[name] = active_version
-
-            # Load every version listed under "versions:" so eval/test code can
-            # use explicit overrides without touching YAML.
-            for version in versions:
-                prompt_path = paths.PROMPTS / config["path"] / version
-                if not prompt_path.exists():
-                    raise FileNotFoundError(
-                        f"Prompt file missing for '{name}' version '{version}': {prompt_path}"
-                    )
-                with open(prompt_path, encoding="utf-8") as f:
-                    template_text = f.read()
-                self._prompts[(name, version)] = PromptTemplate(template_text)
-                logger.debug(f"Loaded prompt '{name}' version '{version}'")
-
-    def get_active_prompt(self, name: str) -> str:
-        """Get the raw template text for the active version of a prompt."""
-        version = self.get_active_version(name)
-        return self._prompts[(name, version)].template
-
-    def get_active_version(self, name: str) -> str:
-        """Return the active version label for a prompt (e.g. 'v0.0')."""
-        if name not in self._active_versions:
-            raise KeyError(f"Prompt '{name}' not found in registry.")
-        return self._active_versions[name]
-
-    def _resolve_version(self, name: str, version: str | None = None) -> str:
-        """Resolve the provided version override or fall back to the active version."""
-        resolved_version = version or self.get_active_version(name)
-
-        if (name, resolved_version) not in self._prompts:
-            known_versions = [v for n, v in self._prompts if n == name]
-            raise KeyError(
-                f"Prompt '{name}' version '{resolved_version}' not loaded. "
-                f"Known versions: {known_versions}"
+            self._prompts[name] = PromptTemplate(
+                prompt_path.read_text(encoding="utf-8")
             )
+            logger.debug(f"Loaded prompt '{name}'")
 
-        return resolved_version
+    def _get(self, name: str) -> PromptTemplate:
+        if name not in self._prompts:
+            raise KeyError(f"Prompt '{name}' not found in registry.")
+        return self._prompts[name]
 
-    def format_prompt(
-        self,
-        name: str,
-        *,
-        version: str | None = None,
-        **kwargs,
-    ) -> str:
-        resolved_version = self._resolve_version(name, version)
-        return self._prompts[(name, resolved_version)].format(**kwargs)
+    def get_prompt(self, name: str) -> str:
+        """Get the raw template text of a prompt."""
+        return self._get(name).template
+
+    def format_prompt(self, name: str, **kwargs) -> str:
+        return self._get(name).format(**kwargs)
 
     def build_trace_metadata(
         self,
         *,
         system_prompt_name: str,
         user_prompt_name: str | None = None,
-        system_prompt_version: str | None = None,
-        user_prompt_version: str | None = None,
     ) -> dict[str, str]:
         metadata = {
             "system_prompt_name": system_prompt_name,
-            "system_prompt_version": self._resolve_version(
-                system_prompt_name, system_prompt_version
-            ),
+            "system_prompt_version": self._get(system_prompt_name).fingerprint,
         }
 
         if user_prompt_name is not None:
             metadata.update(
                 {
                     "user_prompt_name": user_prompt_name,
-                    "user_prompt_version": self._resolve_version(
-                        user_prompt_name, user_prompt_version
-                    ),
+                    "user_prompt_version": self._get(user_prompt_name).fingerprint,
                 }
             )
 
