@@ -1,7 +1,7 @@
 """add exam_generation_reservations table
 
 Revision ID: e3b7c1a9d2f4
-Revises: a1f4c7e2d3b9
+Revises: b7e2c9a4f610
 Create Date: 2026-11-23 00:00:00.000000
 
 """
@@ -13,7 +13,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "e3b7c1a9d2f4"
-down_revision: Union[str, None] = "a1f4c7e2d3b9"
+down_revision: Union[str, None] = "b7e2c9a4f610"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

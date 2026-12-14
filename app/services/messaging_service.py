@@ -4,23 +4,35 @@ import logging
 import os
 import tempfile
 from pathlib import Path
+from time import monotonic
 from typing import Optional
 
 from fastapi.responses import JSONResponse
+from pydantic import ValidationError
 
 import app.database.db as db
 import app.database.enums as enums
 import app.database.models as models
 from app.clients.agent_client import agent_client
-from app.clients.client_base import BUFFERED_RESPONSE
+from app.clients.client_base import (
+    BUFFERED_RESPONSE,
+    BufferedResponse,
+    GeneratedResponse,
+    PreparationFailed,
+)
+from app.clients.image_interpreter import image_interpreter
 from app.clients.whatsapp_client import DocumentType, ImageType, whatsapp_client
+from app.config import image_input_settings, settings
 from app.latex.latex_artifact_generator import (
     looks_like_latex,
     prepare_latex_body,
     text_to_images,
 )
+from app.models.image_models import ImageInputError, IncomingImage
 from app.monitoring.metrics import record_messages_generated, track_messages
 from app.services.citation_service import CitationRenderResult, citation_service
+from app.services.conversation_summary_runtime import conversation_summary_service
+from app.services.conversation_summary_service import SummaryRequestContext
 from app.services.exam_delivery_service import (
     ExamDeliveryMarker,
     ExamPDFDeliveryDetails,
@@ -36,6 +48,7 @@ from app.utils.string_manager import StringCategory, strings
 
 class MessagingService:
     _TOOL_NAME_MARKERS = tuple(tool_name.value for tool_name in ToolName)
+    _FAILED_IMAGE_CONTENT = "[photo could not be read]"
 
     def __init__(self):
         self.logger = logging.getLogger(__name__)
@@ -158,6 +171,10 @@ class MessagingService:
     @track_messages("command_help")
     async def _command_help(self, user: models.User) -> None:
         response_text = strings.get_string(StringCategory.INFO, "help")
+        if image_input_settings.image_input_enabled:
+            response_text += "\n\n" + strings.get_string(
+                StringCategory.INFO, "image_help"
+            )
         await whatsapp_client.send_message(user.wa_id, response_text)
         await self._persist_visible_assistant_message(user, response_text)
 
@@ -173,16 +190,121 @@ class MessagingService:
         if await self._save_profile_name_reply(user, user_message):
             return JSONResponse(content={"status": "ok"}, status_code=200)
 
+        return await self._generate_and_deliver(user, user_message)
+
+    async def handle_image_message(
+        self, user: models.User, user_message: models.Message, image_payload: dict
+    ) -> JSONResponse:
+        image_error: str | None = None
+
+        async def prepare_image() -> str | None:
+            nonlocal image_error
+            image_error = await self._prepare_image_message(user_message, image_payload)
+            return image_error
+
+        # Read under the user's turn, so a text sent right after the photo waits for it
+        llm_responses = await agent_client.generate_response(
+            user=user, message=user_message, prepare=prepare_image
+        )
+        if image_error:
+            # Sent before the reply to any text that arrived while the photo was read
+            await self._send_image_error(user, image_error)
+        if isinstance(llm_responses, PreparationFailed):
+            return JSONResponse(content={"status": "ok"}, status_code=200)
+        return await self._deliver_llm_responses(user, llm_responses)
+
+    async def _prepare_image_message(
+        self, user_message: models.Message, image_payload: dict
+    ) -> str | None:
+        """Save extracted text, or return the message key for a processing error."""
+        error_key = None
+        started = monotonic()
+        try:
+            content = await self._read_image_request(image_payload)
+            await db.update_message(
+                user_message, content=content, is_present_in_conversation=True
+            )
+        except ValidationError:
+            error_key = "image_invalid"
+        except ImageInputError as exc:
+            error_key = exc.message_key
+        except Exception as exc:
+            # Provider/validation exceptions may embed raw request/response bodies.
+            self.logger.warning("Image processing failed: %s", type(exc).__name__)
+            error_key = "image_processing_failed"
+        finally:
+            self.logger.info(
+                "Image stage=prepare result=%s elapsed_ms=%d",
+                error_key or "ready",
+                (monotonic() - started) * 1000,
+            )
+        if error_key:
+            await self._hide_failed_image(user_message)
+        return error_key
+
+    async def _hide_failed_image(self, user_message: models.Message) -> None:
+        """Keep the row for audit, but out of the agent's history."""
+        try:
+            await db.update_message(
+                user_message,
+                content=self._FAILED_IMAGE_CONTENT,
+                is_present_in_conversation=False,
+            )
+        except Exception as exc:
+            # The teacher still gets the image error; only the history stays stale
+            self.logger.warning("Hiding failed image failed: %s", type(exc).__name__)
+
+    async def _read_image_request(self, image_payload: dict) -> str:
+        if not image_input_settings.image_input_enabled:
+            raise ImageInputError("image_disabled")
+        incoming = IncomingImage(
+            media_id=image_payload.get("id", ""),
+            caption=image_payload.get("caption") or "",
+        )
+        image = await whatsapp_client.download_image(incoming.media_id)
+        interpretation = await image_interpreter.interpret(image, incoming.caption)
+        if interpretation.readability != "clear":
+            raise ImageInputError("image_unreadable")
+        content = interpretation.to_request_text(incoming.caption)
+        if len(content) > settings.message_character_limit:
+            raise ImageInputError("image_too_complex")
+        return content
+
+    async def _send_image_error(
+        self, user: models.User, error_key: str
+    ) -> JSONResponse:
+        text = strings.get_string(StringCategory.ERROR, error_key)
+        await self._persist_visible_assistant_message(user, text)
+        await whatsapp_client.send_message(user.wa_id, text)
+        record_messages_generated(error_key)
+        return JSONResponse(content={"status": "ok"}, status_code=200)
+
+    async def _generate_and_deliver(
+        self, user: models.User, user_message: models.Message
+    ) -> JSONResponse:
         llm_responses = await agent_client.generate_response(
             user=user, message=user_message
         )
+        return await self._deliver_llm_responses(user, llm_responses)
 
+    async def _deliver_llm_responses(
+        self,
+        user: models.User,
+        llm_responses: (
+            GeneratedResponse | list[models.Message] | BufferedResponse | None
+        ),
+    ) -> JSONResponse:
         if llm_responses is BUFFERED_RESPONSE:
             return JSONResponse(content={"status": "ok"}, status_code=200)
 
         if not llm_responses:
             await self._handle_no_llm_response(user)
             return JSONResponse(content={"status": "ok"}, status_code=200)
+
+        summary_context = None
+        if isinstance(llm_responses, GeneratedResponse):
+            summary_context = llm_responses.summary_context
+            llm_responses = llm_responses.messages
 
         last_assistant_message = self._get_last_assistant_message(llm_responses)
 
@@ -204,13 +326,16 @@ class MessagingService:
         await db.create_new_messages(llm_responses)
 
         if self._should_handle_exam_delivery(llm_responses, llm_content):
-            await self._handle_exam_delivery(user, llm_content, llm_responses)
+            await self._handle_exam_delivery(
+                user, llm_content, llm_responses, summary_context=summary_context
+            )
             return JSONResponse(content={"status": "ok"}, status_code=200)
 
         if self._should_handle_lesson_plan_delivery(llm_responses):
             await self._handle_lesson_plan_delivery(
                 user=user,
                 llm_responses=llm_responses,
+                summary_context=summary_context,
             )
             return JSONResponse(content={"status": "ok"}, status_code=200)
 
@@ -223,14 +348,16 @@ class MessagingService:
                 user=user,
                 llm_content=llm_content,
                 source_chunk_ids=last_assistant_message.source_chunk_ids,
+                summary_context=summary_context,
             )
             return JSONResponse(content={"status": "ok"}, status_code=200)
 
         self.logger.debug(f"Sending message to {user.wa_id}: {llm_content}")
-        await self._persist_visible_assistant_message(
+        await self._finalize_visible_response(
             user=user,
             content=llm_content,
             source_chunk_ids=last_assistant_message.source_chunk_ids,
+            summary_context=summary_context,
         )
 
         sent = await whatsapp_client.send_message(user.wa_id, llm_content)
@@ -307,13 +434,15 @@ class MessagingService:
         user: models.User,
         llm_content: str,
         source_chunk_ids: list[int] | None = None,
+        summary_context: SummaryRequestContext | None = None,
     ) -> None:
         self.logger.debug(f"Sending LaTeX response to {user.wa_id}: {llm_content}")
 
-        await self._persist_visible_assistant_message(
+        await self._finalize_visible_response(
             user=user,
             content=llm_content,
             source_chunk_ids=source_chunk_ids,
+            summary_context=summary_context,
         )
 
         prepared_latex_content = prepare_latex_body(llm_content)
@@ -424,20 +553,48 @@ class MessagingService:
         user: models.User,
         content: str,
         source_chunk_ids: list[int] | None = None,
-    ) -> None:
+    ) -> models.Message | None:
         if user.id is None:
             self.logger.warning(
                 "Skipping assistant message persistence for user without ID."
             )
             return
 
-        await db.create_new_message_by_fields(
+        return await db.create_new_message_by_fields(
             user_id=user.id,
             role=enums.MessageRole.assistant,
             content=content,
             source_chunk_ids=source_chunk_ids,
             is_present_in_conversation=True,
         )
+
+    async def _finalize_visible_response(
+        self,
+        user: models.User,
+        content: str,
+        source_chunk_ids: list[int] | None = None,
+        summary_context: SummaryRequestContext | None = None,
+    ) -> models.Message | None:
+        visible = await self._persist_visible_assistant_message(
+            user=user,
+            content=content,
+            source_chunk_ids=source_chunk_ids,
+        )
+        if (
+            summary_context is not None
+            and visible is not None
+            and visible.id is not None
+        ):
+            try:
+                await conversation_summary_service.finalize(
+                    summary_context, (visible.id,)
+                )
+            except Exception:
+                # Also defend the delivery boundary against unexpected adapter errors.
+                self.logger.exception(
+                    "Soft summary hook failed user=%s; continuing delivery", user.id
+                )
+        return visible
 
     def _should_handle_exam_delivery(
         self, llm_responses: list[models.Message], llm_content: str
@@ -489,6 +646,7 @@ class MessagingService:
         self,
         user: models.User,
         llm_responses: list[models.Message],
+        summary_context: SummaryRequestContext | None = None,
     ) -> None:
         lesson_plan = self._get_successful_lesson_plan(llm_responses)
         if lesson_plan is None:
@@ -496,6 +654,11 @@ class MessagingService:
                 "Lesson plan delivery requested, but no successful tool result was found."
             )
             return
+
+        plan_text = format_lesson_plan_as_text(lesson_plan)
+        await self._finalize_visible_response(
+            user=user, content=plan_text, summary_context=summary_context
+        )
 
         pdf_file_descriptor, pdf_path = tempfile.mkstemp(
             prefix="twiga_lesson_plan_", suffix=".pdf"
@@ -533,14 +696,16 @@ class MessagingService:
             record_messages_generated("chat_response")
             return
 
-        plan_text = format_lesson_plan_as_text(lesson_plan)
-        await self._persist_visible_assistant_message(user=user, content=plan_text)
         sent = await whatsapp_client.send_message(user.wa_id, plan_text)
         if sent:
             record_messages_generated("chat_response")
 
     async def _handle_exam_delivery(
-        self, user: models.User, llm_content: str, llm_responses: list[models.Message]
+        self,
+        user: models.User,
+        llm_content: str,
+        llm_responses: list[models.Message],
+        summary_context: SummaryRequestContext | None = None,
     ) -> None:
         delivery_marker: ExamDeliveryMarker = (
             exam_delivery_service.resolve_delivery_marker(llm_content, llm_responses)
@@ -562,11 +727,13 @@ class MessagingService:
             )
 
             if self._is_response_in_latex(llm_content):
-                await self._send_latex_response(user=user, llm_content=llm_content)
+                await self._send_latex_response(
+                    user=user, llm_content=llm_content, summary_context=summary_context
+                )
                 return
 
-            await self._persist_visible_assistant_message(
-                user=user, content=llm_content
+            await self._finalize_visible_response(
+                user=user, content=llm_content, summary_context=summary_context
             )
             await whatsapp_client.send_message(user.wa_id, llm_content)
             record_messages_generated("chat_response")
@@ -586,11 +753,13 @@ class MessagingService:
             )
 
             if self._is_response_in_latex(llm_content):
-                await self._send_latex_response(user=user, llm_content=llm_content)
+                await self._send_latex_response(
+                    user=user, llm_content=llm_content, summary_context=summary_context
+                )
                 return
 
-            await self._persist_visible_assistant_message(
-                user=user, content=llm_content
+            await self._finalize_visible_response(
+                user=user, content=llm_content, summary_context=summary_context
             )
             await whatsapp_client.send_message(user.wa_id, llm_content)
             record_messages_generated("chat_response")
@@ -615,6 +784,19 @@ class MessagingService:
                     f"Exam artifact preparation issues for exam_id={delivery_marker.exam_id}: "
                     f"{' | '.join(exam_details.errors)}"
                 )
+
+            result_text = await self._handle_citations(llm_content)
+            if not result_text.strip():
+                result_text = (
+                    f"Generated exam {delivery_marker.exam_id}; "
+                    f"subject: {exam_subject or 'unspecified'}; "
+                    f"topics: {', '.join(exam_topics) or 'unspecified'}."
+                )
+            await self._finalize_visible_response(
+                user=user,
+                content=result_text,
+                summary_context=summary_context,
+            )
 
             if exam_details.exam_pdf_ready:
                 exam_sent = await whatsapp_client.send_document_message(
@@ -661,6 +843,11 @@ class MessagingService:
             self.logger.warning("Exam delivery marker is valid but exam_id is missing.")
             exam_send_failed = True
             solution_send_failed = True
+            await self._finalize_visible_response(
+                user=user,
+                content=llm_content or "Exam generation returned no valid exam ID.",
+                summary_context=summary_context,
+            )
 
         exam_delivery_message = self._build_exam_delivery_message(
             subject=exam_subject,
