@@ -2,7 +2,9 @@ import copy
 import json
 import logging
 from enum import Enum
+from typing import Any
 
+from app.services.profile import Catalog
 from app.tools.tool_code.create_lesson_plan.main import create_lesson_plan
 from app.tools.tool_code.generate_exercise.main import generate_exercise
 from app.tools.tool_code.generate_necta_style_exam.main import (
@@ -11,6 +13,8 @@ from app.tools.tool_code.generate_necta_style_exam.main import (
 )
 from app.tools.tool_code.search_knowledge.main import search_knowledge
 from app.tools.tool_code.solve_equation.main import solve_equation
+from app.tools.tool_code.update_my_classes.main import update_my_classes
+from app.tools.tool_code.update_my_name.main import update_my_name
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +25,15 @@ class ToolName(str, Enum):
     generate_exercise = "generate_exercise"
     solve_equation = "solve_equation"
     generate_necta_style_exam = "generate_necta_style_exam"
+    update_my_name = "update_my_name"
+    update_my_classes = "update_my_classes"
+
+
+# Tools that change the teacher's own profile
+PROFILE_TOOLS = frozenset({ToolName.update_my_name, ToolName.update_my_classes})
+# Tools whose schema and validation need the subject catalog
+CATALOG_TOOLS = frozenset({ToolName.update_my_classes})
+CURRICULUM_TOOLS = frozenset(ToolName) - PROFILE_TOOLS
 
 
 TOOL_FUNCTION_MAP = {
@@ -29,6 +42,8 @@ TOOL_FUNCTION_MAP = {
     ToolName.generate_exercise.value: generate_exercise,
     ToolName.solve_equation.value: solve_equation,
     ToolName.generate_necta_style_exam.value: generate_necta_style_exam,
+    ToolName.update_my_name.value: update_my_name,
+    ToolName.update_my_classes.value: update_my_classes,
 }
 
 # Optional checks run before the tool's notification is sent. A preflight takes
@@ -171,36 +186,116 @@ TOOLS_METADATA = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": ToolName.update_my_name.value,
+            "description": (
+                "Save the name the teacher wants to be called. Call it only when "
+                "the teacher clearly states their name or asks to change it."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "maxLength": 50,
+                        "description": (
+                            "Only the name itself, e.g. 'Luke Nuru' from 'my name "
+                            "is Luke Nuru'. Never the whole sentence."
+                        ),
+                    },
+                },
+                "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": ToolName.update_my_classes.value,
+            "description": (
+                "Save the subjects and forms the teacher teaches. Always send the "
+                "complete list after the change: everything they still teach plus "
+                "anything new. Classes left out are removed."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "classes": {
+                        "type": "array",
+                        "description": (
+                            "Every subject the teacher teaches, each with the forms "
+                            "it is taught in."
+                        ),
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "subject": {"type": "string"},
+                                "forms": {
+                                    "type": "array",
+                                    "items": {"type": "string"},
+                                },
+                            },
+                            "required": ["subject", "forms"],
+                        },
+                    },
+                },
+                "required": ["classes"],
+            },
+        },
+    },
 ]
 
 
-def get_tools_metadata(available_classes: str) -> list:
+def _fill_class_id_enum(tool: dict[str, Any], available_classes: str) -> None:
+    properties = tool["function"]["parameters"]["properties"]
+    if "class_id" not in properties:
+        return
+    properties["class_id"][
+        "description"
+    ] = f"The class ID for the course. Available classes: {available_classes}"
+    properties["class_id"]["enum"] = list(json.loads(available_classes).values())
+
+
+def _fill_profile_enums(tool: dict[str, Any], catalog: Catalog) -> None:
+    if tool["function"]["name"] != ToolName.update_my_classes.value:
+        return
+    class_item = tool["function"]["parameters"]["properties"]["classes"]["items"]
+    class_item["properties"]["subject"]["enum"] = catalog.subject_labels()
+    class_item["properties"]["forms"]["items"]["enum"] = catalog.form_labels()
+
+
+def get_tools_metadata(
+    available_classes: str,
+    allowed: frozenset[ToolName] | None = None,
+    catalog: Catalog | None = None,
+) -> list:
     """
-    Get tools metadata with formatted class IDs for all tools.
+    Get tools metadata for the allowed tools, with their enums filled in.
 
     Args:
         available_classes: JSON string mapping class names to their IDs
-        e.g. '{"Geography Form 2": 1}'
+            e.g. '{"Geography Form 2": 1}'
+        allowed: The tools the current agent mode may use (default: all)
+        catalog: Subjects and forms for `update_my_classes`. Without a catalog
+            (or with an empty one) the catalog tools are left out.
     """
     try:
-        # Make a deep copy to avoid modifying the original
-        tools = copy.deepcopy(TOOLS_METADATA)
+        allowed_names = {tool.value for tool in (allowed or frozenset(ToolName))}
+        if catalog is None or not catalog.classes:
+            allowed_names -= {tool.value for tool in CATALOG_TOOLS}
 
-        # Format class_id description for all tools
+        # Deep copy so the enums never leak into the shared definitions
+        tools = [
+            copy.deepcopy(tool)
+            for tool in TOOLS_METADATA
+            if tool["function"]["name"] in allowed_names
+        ]
         for tool in tools:
-            if "class_id" in tool["function"]["parameters"]["properties"]:
-                tool["function"]["parameters"]["properties"]["class_id"][
-                    "description"
-                ] = (
-                    "The class ID for the course. Available classes: "
-                    f"{available_classes}"
-                )
-
-                # Add enum of available values
-                class_ids = json.loads(available_classes)
-                tool["function"]["parameters"]["properties"]["class_id"]["enum"] = list(
-                    class_ids.values()
-                )
+            _fill_class_id_enum(tool, available_classes)
+            if catalog is not None:
+                _fill_profile_enums(tool, catalog)
 
         return tools
     except Exception as e:

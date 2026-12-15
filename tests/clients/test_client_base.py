@@ -290,6 +290,46 @@ def test_formatter_rejects_summary_overlap_with_any_raw_or_current_source(covere
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("tool_name", ["update_my_name", "update_my_classes"])
+async def test_tool_call_notification_silent_for_profile_tools(tool_name: str) -> None:
+    """The reply itself confirms a profile change, so no "please hold" is sent."""
+    client = DummyClient()
+    user = User(id=11, wa_id="255700000000", name="Teacher")
+
+    with (
+        patch(
+            "app.clients.client_base.whatsapp_client.send_message",
+            AsyncMock(),
+        ) as mock_send_message,
+        patch(
+            "app.clients.client_base.create_new_message_by_fields",
+            AsyncMock(),
+        ) as mock_create_message,
+    ):
+        await client._tool_call_notification(user, tool_name)
+
+    mock_send_message.assert_not_awaited()
+    mock_create_message.assert_not_awaited()
+
+
+def test_format_messages_shows_what_an_onboarding_profile_still_lacks() -> None:
+    client = DummyClient()
+    user = User(id=1, name=None, wa_id="255700000001")
+
+    result = client._format_messages(
+        new_messages=[Message(user_id=1, role=enums.MessageRole.user, content="hi")],
+        database_messages=[
+            Message(user_id=1, role=enums.MessageRole.user, content="hi")
+        ],
+        user=user,
+        prompt=Prompt.TWIGA_ONBOARDING_SYSTEM,
+    )
+
+    assert "<teacher_name>not provided yet</teacher_name>" in result[0]["content"]
+    assert "Classes: No classes assigned" in result[0]["content"]
+
+
+@pytest.mark.asyncio
 async def test_preprocess_requires_snapshot_and_preserves_explicit_empty():
     client = DummyClient()
     user = User(id=11, wa_id="255700000000", name="Teacher")

@@ -10,6 +10,7 @@ from langchain_core.messages import AIMessage
 
 from app.database.enums import MessageRole
 from app.database.models import Message, User
+from app.services.profile import Catalog
 from app.tools.internal_args import get_internal_tool_args
 from app.tools.registry import (
     TOOL_FUNCTION_MAP,
@@ -53,15 +54,24 @@ class ToolManager:
     def __init__(self):
         self.logger = logging.getLogger(__name__)
 
-    def get_tools_metadata_from_registry(self, available_classes: str) -> list:
+    def get_tools_metadata_from_registry(
+        self,
+        available_classes: str,
+        allowed: frozenset[ToolName] | None = None,
+        catalog: Catalog | None = None,
+    ) -> list:
         """
-        Get tools metadata with formatted class IDs for all tools from the tool registry.
+        Get tools metadata for the allowed tools from the tool registry.
 
         Args:
             available_classes: JSON string mapping class names to their IDs
             e.g. '{"Geography Form 2": 1}'
+            allowed: The tools the current agent mode may use (default: all)
+            catalog: Subjects and forms offered to the profile tools
         """
-        return get_tools_metadata(available_classes=available_classes)
+        return get_tools_metadata(
+            available_classes=available_classes, allowed=allowed, catalog=catalog
+        )
 
     def extract_tool_calls(self, llm_response: AIMessage) -> list[dict[str, Any]]:
         """
@@ -162,11 +172,19 @@ class ToolManager:
         return None
 
     async def process_tool_calls(
-        self, tool_calls: list[dict[str, Any]], user: User
+        self,
+        tool_calls: list[dict[str, Any]],
+        user: User,
+        allowed: frozenset[ToolName] | None = None,
     ) -> list[Message]:
         """
         Process tool calls and return their responses as Message objects.
+
+        `allowed` limits which tools may run. It is enforced here and not only in
+        the schema sent to the model, because `_catch_malformed_tool` can recover
+        any tool name from free text.
         """
+        allowed_names = None if allowed is None else {tool.value for tool in allowed}
         tool_calls = [
             ChatCompletionMessageToolCall(
                 id=call.get("id", f"call_{str(uuid.uuid4())}"),
@@ -183,6 +201,12 @@ class ToolManager:
         for tool_call in tool_calls:
             function_name = tool_call.function.name
             try:
+                if allowed_names is not None and function_name not in allowed_names:
+                    self.logger.warning(
+                        "Refused tool %s: not available in this mode", function_name
+                    )
+                    raise ValueError("tool_not_available")
+
                 tool_function, tool_function_args = self._prepare_tool_call(
                     function_name, tool_call.function.arguments, user
                 )
@@ -204,19 +228,26 @@ class ToolManager:
         return tool_responses
 
     async def run_preflights(
-        self, tool_calls: list[dict[str, Any]], user: User
+        self,
+        tool_calls: list[dict[str, Any]],
+        user: User,
+        allowed: frozenset[ToolName] | None = None,
     ) -> list[Message]:
         """
         Answer the tool calls that a preflight check settles without running the tool.
 
         The caller runs (and announces) only the other calls. A preflight that
-        fails is logged, and its tool then runs as usual.
+        fails is logged, and its tool then runs as usual. A tool outside `allowed`
+        gets no preflight, so `process_tool_calls` refuses it.
         """
+        allowed_names = None if allowed is None else {tool.value for tool in allowed}
         responses = []
         for call in tool_calls:
             function_name = call["function"]["name"]
             preflight = TOOL_PREFLIGHT_MAP.get(function_name)
-            if preflight is None:
+            if preflight is None or (
+                allowed_names is not None and function_name not in allowed_names
+            ):
                 continue
             try:
                 _, args = self._prepare_tool_call(

@@ -1,9 +1,10 @@
 import json
 from unittest.mock import AsyncMock, patch
 
-from app.clients.agent_client import AgentClient
+from app.clients.agent_client import AgentClient, TurnTools
 from app.database.models import User
 from app.tools import tool_manager as tool_manager_module
+from app.tools.registry import ToolName
 from app.tools.tool_manager import ToolManager
 
 EXAM = "generate_necta_style_exam"
@@ -53,6 +54,17 @@ async def test_run_preflights_lets_tool_run_when_preflight_passes_or_fails():
             assert await ToolManager().run_preflights([EXAM_CALL], USER) == []
 
 
+async def test_run_preflights_skips_tools_that_are_not_allowed():
+    preflight = AsyncMock(return_value=LIMIT_RESULT)
+    with _preflights(preflight):
+        responses = await ToolManager().run_preflights(
+            [EXAM_CALL], USER, allowed=frozenset({ToolName.update_my_name})
+        )
+
+    assert responses == []
+    preflight.assert_not_awaited()
+
+
 async def test_observe_skips_notification_and_tool_for_settled_call():
     client = AgentClient()
     with (
@@ -68,8 +80,9 @@ async def test_observe_skips_notification_and_tool_for_settled_call():
             api_messages=[],
             final_messages=[],
             notified_tools=set(),
+            turn=TurnTools(config=None, allowed=frozenset(ToolName), catalog=None),
         )
 
     notify.assert_awaited_once_with(USER, "generate_exercise")
-    process.assert_awaited_once_with([EXERCISE_CALL], USER)
+    process.assert_awaited_once_with([EXERCISE_CALL], USER, allowed=frozenset(ToolName))
     assert [r.content for r in responses] == [LIMIT_RESULT]

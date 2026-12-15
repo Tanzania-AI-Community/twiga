@@ -58,6 +58,7 @@ class Prompt(str, Enum):
     """Enumeration for system prompt names."""
 
     TWIGA_AGENT_SYSTEM = "twiga_agent_system"
+    TWIGA_ONBOARDING_SYSTEM = "twiga_onboarding_system"
     IMAGE_INTERPRETER_SYSTEM = "image_interpreter_system"
 
 
@@ -152,15 +153,6 @@ class Settings(BaseSettings):
         return self.database_url.get_secret_value().replace("+asyncpg", "")
 
     """ OPTIONAL SETTINGS FOR PRODUCTION """
-    # Flows settings
-    onboarding_flow_id: Optional[str] = None
-    subjects_classes_flow_id: Optional[str] = None
-    flow_token_encryption_key: Optional[SecretStr] = None
-
-    whatsapp_business_public_key: Optional[SecretStr] = None
-    whatsapp_business_private_key: Optional[SecretStr] = None
-    whatsapp_business_private_key_password: Optional[SecretStr] = None
-
     # Redis settings (for rate limiting)
     redis_url: Optional[SecretStr] = None
     user_message_limit: Optional[int] = None

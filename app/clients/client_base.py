@@ -23,7 +23,7 @@ from app.services.conversation_summary_service import (
     SummaryRequestContext,
     ensure_uncovered,
 )
-from app.tools.registry import ToolName
+from app.tools.registry import PROFILE_TOOLS, ToolName
 from app.tools.tool_manager import ToolManager
 from app.utils.message_processor import MessageProcessor
 from app.utils.prompt_manager import prompt_manager
@@ -59,6 +59,8 @@ class GeneratedResponse:
 
 GenerateResponseResult = GeneratedResponse | BufferedResponse | PreparationFailed | None
 
+_NAME_NOT_PROVIDED = "not provided yet"
+
 
 class ClientBase(ABC):
     def __init__(self) -> None:
@@ -88,6 +90,8 @@ class ClientBase(ABC):
         """Send a notification to the user when a tool call is made."""
         if tool_name == ToolName.search_knowledge.value:
             return  # issue #227
+        if tool_name in PROFILE_TOOLS:
+            return  # the reply itself confirms the saved profile
         tool_strings = strings.get_category(StringCategory.TOOLS)
 
         if tool_name not in tool_strings:
@@ -241,6 +245,15 @@ class ClientBase(ABC):
         return ordered_chunk_ids
 
     @staticmethod
+    def _render_system_prompt(user: User, prompt: Prompt) -> str:
+        """Every system prompt gets the teacher's name and classes, as data."""
+        return prompt_manager.format_prompt(
+            name=prompt.value,
+            user_name=user.name or _NAME_NOT_PROVIDED,
+            class_info=user.formatted_class_info,
+        )
+
+    @staticmethod
     def _format_messages(
         new_messages: list[Message],
         database_messages: Optional[list[Message]],
@@ -255,11 +268,7 @@ class ClientBase(ABC):
         formatted_messages = [
             {
                 "role": MessageRole.system,
-                "content": prompt_manager.format_prompt(
-                    name=prompt.value,
-                    user_name=user.name,
-                    class_info=user.formatted_class_info,
-                ),
+                "content": ClientBase._render_system_prompt(user, prompt),
             }
         ]
 
