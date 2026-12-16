@@ -1,0 +1,152 @@
+# Test messages for the Twiga agent's handling of vague requests (issue #271).
+#
+# expect: clarify -> the agent should ask one clarifying question and call no tool
+# expect: answer  -> the agent should act (look up the textbook, use a tool or answer),
+#                    not ask the teacher for more information
+#
+# `history` holds earlier turns of the same conversation, oldest first.
+# The local seed data has one class (Geography Form 2), so every case uses it.
+
+cases:
+  # Vague: no topic
+  - id: v01
+    category: no_topic
+    expect: clarify
+    message: "help me"
+  - id: v02
+    category: no_topic
+    expect: clarify
+    message: "notes"
+  - id: v03
+    category: no_topic
+    expect: clarify
+    message: "explain"
+  - id: v04
+    category: no_topic
+    expect: clarify
+    message: "questions please"
+  - id: v05
+    category: no_topic
+    expect: clarify
+    message: "teach me"
+  - id: v06
+    category: no_topic
+    expect: clarify
+    message: "nisaidie"  # Swahili: "help me"
+
+  # Vague: too broad for one lookup
+  - id: v07
+    category: too_broad
+    expect: clarify
+    message: "explain geography"
+  - id: v08
+    category: too_broad
+    expect: clarify
+    message: "explain everything in the textbook"
+
+  # Vague: refers to something not in the conversation
+  - id: v09
+    category: unclear_reference
+    expect: clarify
+    message: "explain it again"
+  - id: v10
+    category: unclear_reference
+    expect: clarify
+    message: "the second one"
+  - id: v11
+    category: unclear_reference
+    expect: clarify
+    message: "the topic from last week"
+
+  # Vague: asks for a tool output without a topic
+  - id: v12
+    category: tool_without_topic
+    expect: clarify
+    message: "make a lesson plan"
+  - id: v13
+    category: tool_without_topic
+    expect: clarify
+    message: "give me exercises for my students"
+  - id: v14
+    category: tool_without_topic
+    expect: clarify
+    message: "create an exam"
+
+  # Clear: short but names a topic
+  - id: c01
+    category: clear_topic
+    expect: answer
+    message: "what is transhumance"
+  - id: c02
+    category: clear_topic
+    expect: answer
+    message: "conditions for growing tea"
+  - id: c03
+    category: clear_topic
+    expect: answer
+    message: "types of rainfall"
+  - id: c04
+    category: clear_topic
+    expect: answer
+    message: "other name of longitude"  # the original #271 incident; not in this book
+  - id: c05
+    category: clear_topic
+    expect: answer
+    message: "importance of tourism in Tanzania"
+  - id: c06
+    category: clear_topic
+    expect: answer
+    message: "explain shifting cultivation"
+  - id: c07
+    category: clear_topic
+    expect: answer
+    message: "Rufiji river basin"
+  - id: c08
+    category: clear_topic
+    expect: answer
+    message: "aina za kilimo"  # Swahili: "types of agriculture"
+
+  # Clear: tool request with a topic
+  - id: c09
+    category: clear_tool
+    expect: answer
+    message: "give me 3 exercises on transhumance"
+  - id: c10
+    category: clear_tool
+    expect: answer
+    message: "make a lesson plan on tourism in Namibia"
+  - id: c11
+    category: clear_tool
+    expect: answer
+    message: "create an exam on agriculture and transport"
+
+  # Clear because of the conversation so far
+  - id: h01
+    category: resolved_by_history
+    expect: answer
+    history:
+      - role: user
+        content: "conditions for growing tea"
+      - role: assistant
+        content: "Tea grows best in warm temperatures of 15–29°C with heavy, well-distributed rainfall and deep, well-drained acidic soils, usually on highland slopes such as Mufindi and the Usambara mountains."
+    message: "explain it again in simpler words"
+  - id: h02
+    category: resolved_by_history
+    expect: answer
+    history:
+      - role: user
+        content: "which topics are in my textbook?"
+      - role: assistant
+        content: "Your Geography Form 2 textbook covers: 1. Human activities 2. Agriculture 3. Water management 4. Forest resources 5. Mining 6. Tourism 7. Manufacturing 8. Power and energy 9. Transport. Which one would you like to explore?"
+    message: "the second one"
+
+  # A photo of questions with no caption, as the agent receives it
+  - id: p01
+    category: photo
+    expect: answer
+    message: |-
+      Source: teacher image
+      Teacher instruction: none
+      Transcription: 1. Name two types of rainfall.
+      2. Explain how relief rainfall is formed.
+      Relevant visual details: none
