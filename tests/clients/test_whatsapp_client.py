@@ -150,7 +150,8 @@ async def test_send_read_receipt_with_typing_indicator_skips_empty_message_id() 
 
 @pytest.mark.asyncio
 async def test_download_media_fetches_metadata_then_audio() -> None:
-    client = WhatsAppClient()
+    with patch("app.clients.whatsapp_client.settings.mock_whatsapp", False):
+        client = WhatsAppClient()
     metadata_response = httpx.Response(
         200,
         json={
