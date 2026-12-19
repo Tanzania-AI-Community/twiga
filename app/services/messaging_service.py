@@ -39,11 +39,26 @@ from app.services.exam_delivery_service import (
     exam_delivery_service,
 )
 from app.services.flows.flow_service import flow_client
+from app.services.lesson_plan_follow_up import (
+    extract_teacher_follow_up_from_reply,
+    separate_teacher_follow_ups,
+)
 from app.services.lesson_plan_pdf_generation_service import render_lesson_plan_pdf
 from app.services.onboarding_service import usable_display_name
 from app.tools.registry import ToolName
 from app.tools.tool_code.create_lesson_plan.main import format_lesson_plan_as_text
 from app.utils.string_manager import StringCategory, strings
+
+
+def _join_unique_follow_ups(follow_ups: list[str]) -> str | None:
+    unique: list[str] = []
+    seen: set[str] = set()
+    for follow_up in follow_ups:
+        key = " ".join(follow_up.split()).casefold()
+        if key and key not in seen:
+            seen.add(key)
+            unique.append(follow_up.strip())
+    return "\n\n".join(unique) if unique else None
 
 
 class MessagingService:
@@ -335,6 +350,7 @@ class MessagingService:
             await self._handle_lesson_plan_delivery(
                 user=user,
                 llm_responses=llm_responses,
+                assistant_reply=llm_content,
                 summary_context=summary_context,
             )
             return JSONResponse(content={"status": "ok"}, status_code=200)
@@ -646,6 +662,7 @@ class MessagingService:
         self,
         user: models.User,
         llm_responses: list[models.Message],
+        assistant_reply: str | None = None,
         summary_context: SummaryRequestContext | None = None,
     ) -> None:
         lesson_plan = self._get_successful_lesson_plan(llm_responses)
@@ -655,7 +672,17 @@ class MessagingService:
             )
             return
 
+        # Teacher-facing follow-ups belong in the chat, not in the printable plan.
+        original_plan_text = format_lesson_plan_as_text(lesson_plan)
+        lesson_plan, follow_ups = separate_teacher_follow_ups(lesson_plan)
         plan_text = format_lesson_plan_as_text(lesson_plan)
+        reply_follow_up = extract_teacher_follow_up_from_reply(
+            assistant_reply, plan_texts=(original_plan_text, plan_text)
+        )
+        if reply_follow_up:
+            follow_ups.append(reply_follow_up)
+        follow_up_text = _join_unique_follow_ups(follow_ups)
+
         await self._finalize_visible_response(
             user=user, content=plan_text, summary_context=summary_context
         )
@@ -694,10 +721,21 @@ class MessagingService:
         if pdf_sent:
             record_messages_generated("lesson_plan_pdf_sent")
             record_messages_generated("chat_response")
-            return
+        else:
+            sent = await whatsapp_client.send_message(user.wa_id, plan_text)
+            if sent:
+                record_messages_generated("chat_response")
 
-        sent = await whatsapp_client.send_message(user.wa_id, plan_text)
+        if follow_up_text:
+            await self._send_lesson_plan_follow_up(user, follow_up_text)
+
+    async def _send_lesson_plan_follow_up(
+        self, user: models.User, follow_up_text: str
+    ) -> None:
+        """Send the teacher-facing follow-up as its own chat message and record it."""
+        sent = await whatsapp_client.send_message(user.wa_id, follow_up_text)
         if sent:
+            await self._persist_visible_assistant_message(user, follow_up_text)
             record_messages_generated("chat_response")
 
     async def _handle_exam_delivery(

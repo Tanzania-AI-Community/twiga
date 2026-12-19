@@ -9,5 +9,6 @@ Generate homework ideas that align with the lesson objectives and classroom prac
 <guidelines>
 - Homework must align with objectives and what students practiced.
 - Keep homework concise and realistic for the class level.
+- Homework is for students. Do not add remarks or questions addressed to the teacher (for example "Would you like this to be simpler?").
 - Return ONLY valid JSON. Do not include any extra text.
 </guidelines>

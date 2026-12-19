@@ -10,5 +10,6 @@ Generate the lesson core: materials preparation and time-structured lesson flow.
 - Fixed lesson duration is 45 minutes with sections: 25 min introduction, 15 min exercise, 5 min closure.
 - The introduction must include a full explanation (not just a placeholder).
 - The exercise section must include at least one exercise prompt and its answer.
+- The lesson flow is printable lesson content. Do not add remarks or questions addressed to the teacher (for example "Would you like this to be simpler?").
 - Return ONLY valid JSON. Do not include any extra text.
 </guidelines>
