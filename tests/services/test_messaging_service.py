@@ -1615,3 +1615,158 @@ async def test_visible_persistence_returns_the_durable_source_row(monkeypatch):
         )
         is row
     )
+
+
+def _lesson_plan_with_homework_follow_up() -> dict:
+    plan = json.loads(json.dumps(SAMPLE_LESSON_PLAN))
+    plan["homework"].append("Would you like for this to be simpler?")
+    return plan
+
+
+def _lesson_messages(plan: dict, reply: str) -> list[Message]:
+    return [
+        Message(
+            user_id=21,
+            role=enums.MessageRole.tool,
+            content=json.dumps(plan),
+            tool_name="create_lesson_plan",
+            tool_call_id="call_lesson_plan",
+        ),
+        Message(user_id=21, role=enums.MessageRole.assistant, content=reply),
+    ]
+
+
+async def _deliver_lesson_plan(
+    service: MessagingService,
+    llm_responses: list[Message],
+    *,
+    document_sent: bool = True,
+    render_fails: bool = False,
+) -> tuple[list[dict], list[str], AsyncMock, AsyncMock]:
+    user = User(id=21, wa_id="255700000201", name="Teacher")
+    user_message = Message(
+        user_id=21,
+        role=enums.MessageRole.user,
+        content="Create a lesson plan",
+    )
+    rendered_plans: list[dict] = []
+
+    def fake_render(plan, output_path) -> None:
+        if render_fails:
+            raise RuntimeError("render failed")
+        rendered_plans.append(json.loads(json.dumps(plan)))
+        Path(output_path).write_bytes(b"%PDF-1.4")
+
+    with (
+        patch(
+            "app.services.messaging_service.agent_client.generate_response",
+            AsyncMock(return_value=llm_responses),
+        ),
+        patch("app.services.messaging_service.db.create_new_messages", AsyncMock()),
+        patch(
+            "app.services.messaging_service.render_lesson_plan_pdf",
+            side_effect=fake_render,
+        ),
+        patch(
+            "app.services.messaging_service.whatsapp_client.send_document_message",
+            AsyncMock(return_value=document_sent),
+        ),
+        patch(
+            "app.services.messaging_service.whatsapp_client.send_message",
+            AsyncMock(return_value=True),
+        ) as mock_send_message,
+        patch.object(
+            service, "_persist_visible_assistant_message", AsyncMock()
+        ) as mock_persist_visible,
+        patch("app.services.messaging_service.record_messages_generated"),
+    ):
+        response = await service.handle_chat_message(
+            user=user, user_message=user_message
+        )
+
+    assert response.status_code == 200
+    sent_texts = [call.args[1] for call in mock_send_message.await_args_list]
+    persisted = [
+        call.kwargs.get("content", call.args[1] if len(call.args) > 1 else None)
+        for call in mock_persist_visible.await_args_list
+    ]
+    return rendered_plans, sent_texts, persisted, mock_send_message
+
+
+FOLLOW_UP = "Would you like for this to be simpler?"
+
+
+@pytest.mark.asyncio
+async def test_lesson_plan_pdf_excludes_follow_up_and_sends_it_in_chat() -> None:
+    service = MessagingService()
+    rendered, sent, persisted, _ = await _deliver_lesson_plan(
+        service,
+        _lesson_messages(_lesson_plan_with_homework_follow_up(), "Here is your plan."),
+    )
+
+    assert rendered and FOLLOW_UP not in json.dumps(rendered[0])
+    assert sent == [FOLLOW_UP]
+    assert persisted == [format_lesson_plan_as_text(SAMPLE_LESSON_PLAN), FOLLOW_UP]
+
+
+@pytest.mark.asyncio
+async def test_lesson_plan_reply_follow_up_is_sent_after_pdf() -> None:
+    service = MessagingService()
+    rendered, sent, persisted, _ = await _deliver_lesson_plan(
+        service, _lesson_messages(SAMPLE_LESSON_PLAN, FOLLOW_UP)
+    )
+
+    assert rendered == [SAMPLE_LESSON_PLAN]
+    assert sent == [FOLLOW_UP]
+    assert persisted[-1] == FOLLOW_UP
+
+
+@pytest.mark.asyncio
+async def test_lesson_plan_follow_up_is_sent_once_when_in_plan_and_reply() -> None:
+    service = MessagingService()
+    _, sent, _, _ = await _deliver_lesson_plan(
+        service,
+        _lesson_messages(_lesson_plan_with_homework_follow_up(), FOLLOW_UP),
+    )
+
+    assert sent == [FOLLOW_UP]
+
+
+@pytest.mark.asyncio
+async def test_lesson_plan_text_fallback_keeps_follow_up_separate() -> None:
+    service = MessagingService()
+    _, sent, persisted, _ = await _deliver_lesson_plan(
+        service,
+        _lesson_messages(_lesson_plan_with_homework_follow_up(), FOLLOW_UP),
+        document_sent=False,
+    )
+
+    expected_text = format_lesson_plan_as_text(SAMPLE_LESSON_PLAN)
+    assert sent == [expected_text, FOLLOW_UP]
+    assert FOLLOW_UP not in sent[0]
+    assert persisted == [expected_text, FOLLOW_UP]
+
+
+@pytest.mark.asyncio
+async def test_lesson_plan_render_failure_keeps_follow_up_separate() -> None:
+    service = MessagingService()
+    _, sent, _, _ = await _deliver_lesson_plan(
+        service,
+        _lesson_messages(SAMPLE_LESSON_PLAN, FOLLOW_UP),
+        render_fails=True,
+    )
+
+    assert sent == [format_lesson_plan_as_text(SAMPLE_LESSON_PLAN), FOLLOW_UP]
+
+
+@pytest.mark.asyncio
+async def test_lesson_plan_without_follow_up_sends_no_chat_message() -> None:
+    service = MessagingService()
+    rendered, sent, persisted, _ = await _deliver_lesson_plan(
+        service,
+        _lesson_messages(SAMPLE_LESSON_PLAN, "Here is your lesson plan."),
+    )
+
+    assert rendered == [SAMPLE_LESSON_PLAN]
+    assert sent == []
+    assert persisted == [format_lesson_plan_as_text(SAMPLE_LESSON_PLAN)]
