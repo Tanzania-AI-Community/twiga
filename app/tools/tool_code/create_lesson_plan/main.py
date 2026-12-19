@@ -4,10 +4,16 @@ from typing import Any, Optional
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
+from app.config import tool_settings
 from app.database import db
 from app.database.db import vector_search
 from app.database.enums import ChunkType
 from app.database.models import Chunk, Resource
+from app.tools.tool_code.create_lesson_plan.coverage import (
+    CoverageStatus,
+    assess_topic_coverage,
+    build_coverage_query,
+)
 from app.utils.llm_utils import async_llm_request
 from app.utils.prompt_manager import prompt_manager
 
@@ -29,16 +35,72 @@ async def create_lesson_plan(
     """
     try:
         resource_ids = await db.get_class_resources(class_id)
-        assert resource_ids
+        if not resource_ids:
+            logger.warning(
+                "Lesson plan coverage check failed: no resources assigned for "
+                "class_id=%s topic=%r",
+                class_id,
+                topic,
+            )
+            return json.dumps(
+                {
+                    "error": (
+                        f"No textbook resources are assigned for class {class_id}, "
+                        f"so coverage for '{topic}' cannot be verified."
+                    ),
+                    "coverage_status": CoverageStatus.UNSUPPORTED.value,
+                    "class_id": class_id,
+                    "topic": topic,
+                    "retrieved_chunk_ids": [],
+                    "matched_chunk_ids": [],
+                    "verified_alternatives": [],
+                },
+                ensure_ascii=False,
+            )
 
+        # Use the same retrieval depth as search_knowledge so coverage checks
+        # and lesson-plan generation draw from consistent textbook evidence.
+        search_query = build_coverage_query(topic, lesson_title)
         retrieved_content = await vector_search(
-            query=topic,
-            n_results=10,
+            query=search_query,
+            n_results=tool_settings.search_knowledge_n_results,
             where={
                 "chunk_type": [ChunkType.text],
                 "resource_id": resource_ids,
             },
         )
+
+        coverage = assess_topic_coverage(
+            topic,
+            retrieved_content,
+            class_id=class_id,
+            resource_ids=resource_ids,
+            search_query=search_query,
+        )
+        logger.info(
+            "Lesson plan coverage check class_id=%s resource_ids=%s query=%r "
+            "status=%s retrieved=%s matched=%s",
+            class_id,
+            resource_ids,
+            search_query,
+            coverage.status.value,
+            list(coverage.retrieved_chunk_ids),
+            list(coverage.matched_chunk_ids),
+        )
+        if coverage.status is not CoverageStatus.SUPPORTED:
+            return json.dumps(
+                {
+                    "error": coverage.reason,
+                    "coverage_status": coverage.status.value,
+                    "class_id": class_id,
+                    "topic": topic,
+                    "search_query": search_query,
+                    "retrieved_chunk_ids": list(coverage.retrieved_chunk_ids),
+                    "matched_chunk_ids": list(coverage.matched_chunk_ids),
+                    "verified_alternatives": list(coverage.verified_sections),
+                },
+                ensure_ascii=False,
+            )
 
         context = _format_context(retrieved_content)
         normalized_class_context = _normalize_class_context(class_context)
