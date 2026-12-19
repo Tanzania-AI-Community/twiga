@@ -18,8 +18,10 @@ weights zinazopakuliwa wakati wa ombi la mazungumzo.
 Sera ya sasa hutumia chunk za herufi 1,500, soft summarization zaidi ya chunk 25
 zinazosubiri na hard preparation zaidi ya 30. Hizi si mipaka ya idadi ya rows za
 ujumbe. Bajeti ya batch hai kwa pamoja ni tokeni 75,000; rollup ni 25,000.
-Compaction huhifadhi batch tano za mwisho, ujumbe asilia na rekodi za coverage ya
-batch zilizowekwa kumbukumbu. Kila compaction hubadilisha rollup kwa kutumia
+Compaction huhifadhi batch tano za mwisho na rekodi za coverage ya
+batch zilizowekwa kumbukumbu. Ujumbe asilia hufutwa mara muhtasari wa batch
+inayoufunika unapohifadhiwa; tazama
+[uhifadhi wa muhtasari](UHIFADHI_WA_MUHTASARI.md). Kila compaction hubadilisha rollup kwa kutumia
 muhtasari wa batch zilizochaguliwa pekee. Taarifa za rollup ya awali huondoka
 kwenye muktadha kwa makusudi; ujumbe asilia hautumiwi kuzijenga upya. Coverage
 iliyohifadhiwa bado huzuia ujumbe huo kurudi kama historia raw inayosubiri.
