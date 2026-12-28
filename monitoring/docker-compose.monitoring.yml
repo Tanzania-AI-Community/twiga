@@ -18,15 +18,16 @@ services:
 
   grafana:
     build:
-      context: ..
-      dockerfile: monitoring/grafana/Dockerfile
+      context: ./grafana
     restart: unless-stopped
     environment:
       - PROMETHEUS_HOST=prometheus
       - PROMETHEUS_PORT=9090
       - GF_AUTH_ANONYMOUS_ENABLED=false
       - GF_AUTH_DISABLE_LOGIN_FORM=false
-      - GF_PATHS_PROVISIONING=/tmp/provisioning
+      # Alerts stay off unless this matches the META_APP_SECRET Twiga runs with
+      - META_APP_SECRET=${META_APP_SECRET:-}
+      - TWIGA_INTERNAL_HOST=host.docker.internal
       # Optional local admin creds (prod should be secrets in Render)
       - GF_SECURITY_ADMIN_USER=admin
       - GF_SECURITY_ADMIN_PASSWORD=admin
