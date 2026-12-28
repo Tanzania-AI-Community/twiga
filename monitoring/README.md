@@ -57,7 +57,7 @@ cd monitoring
 docker compose -f docker-compose.monitoring.yml up --build
 ```
 - Prometheus: http://localhost:9090
-- Grafana: http://localhost:4000 
+- Grafana: http://localhost:4000
 
 To try the alerts, start the stack with the same secret as Twiga, for example `META_APP_SECRET=placeholder docker compose ...`, and set `ADMIN_ALERT_NUMBERS` to any number in Twiga's `.env`. With `MOCK_WHATSAPP=True`, Twiga logs the alert instead of sending it.
 
