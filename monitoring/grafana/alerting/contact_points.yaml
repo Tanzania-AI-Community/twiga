@@ -1,0 +1,14 @@
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: Twiga admins
+    receivers:
+      - uid: twiga-admins-whatsapp
+        type: webhook
+        settings:
+          # Twiga forwards the alert to the admins on WhatsApp
+          url: http://${TWIGA_INTERNAL_HOST}:${TWIGA_INTERNAL_PORT}/internal/alerts
+          httpMethod: POST
+          authorization_scheme: Bearer
+          authorization_credentials: ${META_APP_SECRET}
