@@ -7,7 +7,7 @@ groups:
   - orgId: 1
     name: twiga-errors
     folder: Twiga Alerts
-    interval: 1m
+    interval: 30s
     rules:
       - uid: twiga-error-spike
         title: Error spike
@@ -21,9 +21,12 @@ groups:
         notification_settings: &notify_admins
           receiver: Twiga admins
           group_by: [grafana_folder, alertname]
-          group_wait: 30s
-          group_interval: 5m
-          repeat_interval: 4h
+          group_wait: 0s
+          # Must be shorter than the time a rule stays active (its query window), or a
+          # spike soon after another one can end before Grafana reports it
+          group_interval: 1m
+          # Twiga decides when admins are texted again about an ongoing problem
+          repeat_interval: 5m
         data:
           - refId: A
             datasourceUid: prometheus

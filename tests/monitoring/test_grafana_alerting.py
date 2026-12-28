@@ -44,6 +44,10 @@ def test_every_threshold_is_filled_in_at_startup():
     assert all(f"s/{placeholder}/" in ENTRYPOINT for placeholder in placeholders)
 
 
+def test_admins_are_not_told_when_an_alert_ends():
+    assert CONTACT_POINT["receivers"][0]["disableResolveMessage"] is True
+
+
 def test_contact_point_calls_the_alert_endpoint():
     url = CONTACT_POINT["receivers"][0]["settings"]["url"]
 
