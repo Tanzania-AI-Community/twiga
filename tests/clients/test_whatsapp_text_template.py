@@ -10,7 +10,7 @@ from app.config import settings
 PHONE = "255700000001"
 
 
-async def send(monkeypatch, receive, parameters=("firing", "12 errors", "production")):
+async def send(monkeypatch, receive, parameters=("12 errors", "production")):
     """Send a template to a fake Meta API."""
     monkeypatch.setattr(settings, "mock_whatsapp", False)
     client = WhatsAppClient()
@@ -44,7 +44,6 @@ async def test_sends_the_parameters_in_order_without_a_header(monkeypatch):
                 {
                     "type": "body",
                     "parameters": [
-                        {"type": "text", "text": "firing"},
                         {"type": "text", "text": "12 errors"},
                         {"type": "text", "text": "production"},
                     ],

@@ -3,8 +3,22 @@ Counts error logs as Prometheus metrics so that spikes can trigger an alert.
 """
 
 import logging
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from app.monitoring.metrics import record_log_error
+
+_uncounted = ContextVar("uncounted_error_logs", default=False)
+
+
+@contextmanager
+def uncounted_error_logs():
+    """Keep error logs in this asynchronous context out of the metrics."""
+    token = _uncounted.set(True)
+    try:
+        yield
+    finally:
+        _uncounted.reset(token)
 
 
 class ErrorLogHandler(logging.Handler):
@@ -14,6 +28,8 @@ class ErrorLogHandler(logging.Handler):
         super().__init__(level=logging.ERROR)
 
     def emit(self, record: logging.LogRecord) -> None:
+        if _uncounted.get():
+            return
         try:
             # Only the logger name: messages can contain user data.
             record_log_error(record.name)

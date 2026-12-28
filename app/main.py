@@ -8,9 +8,15 @@ from prometheus_fastapi_instrumentator import Instrumentator
 from app.clients.whatsapp_client import whatsapp_client
 from app.config import Environment, embedding_settings, llm_settings, settings
 from app.database.engine import db_engine, init_db
+from app.models.alert_models import GrafanaNotification
 from app.monitoring import metrics  # noqa: F401 - registers metrics on import
 from app.redis.engine import disconnect_redis, init_redis
-from app.security import flows_signature_required, signature_required
+from app.security import (
+    alert_secret_required,
+    flows_signature_required,
+    signature_required,
+)
+from app.services.alert_service import notify_admins
 from app.services.flows.flow_service import flow_client
 from app.services.request_service import handle_request
 
@@ -94,6 +100,17 @@ async def handle_flows_webhook(
 ) -> PlainTextResponse:
     logger.debug("flows webhook is being called")
     return await flow_client.handle_flow_request(request, background_tasks)
+
+
+@app.post("/internal/alerts", dependencies=[Depends(alert_secret_required)])
+async def grafana_alert(notification: GrafanaNotification) -> JSONResponse:
+    if await notify_admins(notification):
+        return JSONResponse(content={"status": "ok"})
+    # An error status makes Grafana record the failure and try again.
+    return JSONResponse(
+        content={"status": "error", "message": "No admin could be notified"},
+        status_code=502,
+    )
 
 
 @app.get("/health")

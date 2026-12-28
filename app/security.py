@@ -58,3 +58,15 @@ async def flows_signature_required(request: Request) -> None:
         logger.warning("Business signature verification failed!")
         # NOTE : We are using a custom status code here, 432. And user will see A generic error on the client.
         raise HTTPException(status_code=432, detail="Invalid business signature")
+
+
+# Dependency to ensure that alerts come from Grafana, which shares our Meta app secret.
+async def alert_secret_required(request: Request) -> None:
+    secret = settings.meta_app_secret.get_secret_value()
+    authorization = request.headers.get("Authorization", "")
+
+    if not secret or not hmac.compare_digest(
+        f"Bearer {secret}".encode(), authorization.encode()
+    ):
+        logger.warning("Rejected an alert request with an invalid secret")
+        raise HTTPException(status_code=401, detail="Invalid secret")
