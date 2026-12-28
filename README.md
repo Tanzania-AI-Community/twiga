@@ -245,11 +245,10 @@ Thank you to all the people that have contributed to Twiga so far!
 
 ## 📈 Monitoring
 
-- The FastAPI service now exposes `GET /metrics`, backed by `prometheus-fastapi-instrumentator` and custom counters for WhatsApp webhooks, LLM calls, rate limiting, and generated messages.
 - Launch the local Prometheus + Grafana stack with `docker compose -f monitoring/docker-compose.monitoring.yml up`; Prometheus listens on `:9090` and Grafana on `:4000`.
-- Prometheus scrapes the Twiga app at `host.docker.internal:8000/metrics` by default—if you run the API elsewhere, edit `monitoring/prometheus/prometheus.yml` accordingly.
-- Grafana auto-provisions a Prometheus datasource plus three dashboards (`FastAPI Overview`, `LLM Performance`, `Redis Overview`) from `monitoring/grafana/provisioning`.
-- Example alerts (5xx rate, slow latency) ship in `monitoring/prometheus/alerts.yml`.
+- Prometheus scrapes the Twiga app at `host.docker.internal:8000/metrics` by default—if you run the API elsewhere, change `TWIGA_LOCAL_TARGET` in `monitoring/docker-compose.monitoring.yml`.
+- Grafana auto-provisions a Prometheus datasource plus two dashboards (`FastAPI Overview`, `LLM Performance`) from `monitoring/grafana/provisioning`.
+- Grafana alerts admins on WhatsApp when errors spike. See [monitoring/README.md](monitoring/README.md) for the setup.
 
 ## 📜 License
 
