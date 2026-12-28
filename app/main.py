@@ -37,6 +37,12 @@ async def lifespan(app: FastAPI):
         else:
             logger.info("Starting with mock whatsapp disabled")
 
+        if (
+            settings.environment == Environment.PRODUCTION
+            and not settings.admin_alert_recipients
+        ):
+            logger.warning("ADMIN_ALERT_NUMBERS is empty: no error alerts will be sent")
+
         logger.info(f"Using LLM Provider: {llm_settings.provider.value} 🦙")
         logger.info(f" and Embedding Provider: {embedding_settings.provider.value} 🧩")
         logger.info("Application startup completed ✅ 🦒")

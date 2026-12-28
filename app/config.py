@@ -3,6 +3,7 @@ This module sets the env configs for our WhatsApp app.
 """
 
 import os
+import re
 from enum import Enum
 from typing import Literal, Optional
 from urllib.parse import urlsplit
@@ -169,6 +170,16 @@ class Settings(BaseSettings):
 
     # User inactivity settings
     user_inactivity_threshold_hours: int = 24  # Hours after which user becomes inactive
+
+    # Error alert settings. Kept as text because a list would have to be JSON.
+    admin_alert_numbers: str = ""
+    alert_template_id: str = "twiga_error_alert"
+
+    @property
+    def admin_alert_recipients(self) -> list[str]:
+        """Unique admin WhatsApp numbers as digits only, the format Meta uses."""
+        numbers = (re.sub(r"\D", "", n) for n in self.admin_alert_numbers.split(","))
+        return list(dict.fromkeys(number for number in numbers if number))
 
     @field_validator("debug", mode="before")
     @classmethod
