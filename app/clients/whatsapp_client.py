@@ -25,6 +25,7 @@ from app.utils.whatsapp_utils import (
     generate_payload,
     generate_payload_for_document,
     generate_payload_for_image,
+    get_template_payload,
     split_text_for_whatsapp,
 )
 
@@ -544,6 +545,44 @@ class WhatsAppClient:
             self.logger.error(f"Template Message Request Error: {e}")
         except Exception as e:
             self.logger.error(f"Template Message Unexpected Error: {e}")
+
+    async def send_text_template_message(
+        self,
+        wa_id: str,
+        template_name: str,
+        parameters: list[str],
+        language_code: str = "en",
+    ) -> bool:
+        """
+        Send a text-only WhatsApp template message. Returns whether Meta accepted it.
+        """
+        if settings.mock_whatsapp:
+            # The local mock has no templates, so show what would be sent
+            self.logger.info(f"Mock template {template_name}: {parameters}")
+            return True
+
+        try:
+            response = await self.client.post(
+                "/messages",
+                json=get_template_payload(
+                    wa_id, template_name, language_code, body_parameters=parameters
+                ),
+                headers=self.headers,
+            )
+            log_httpx_response(response)
+            response.raise_for_status()
+            return True
+        except httpx.HTTPStatusError as e:
+            self.logger.error(
+                f"WhatsApp rejected template {template_name} "
+                f"(status {e.response.status_code})"
+            )
+        except httpx.RequestError as e:
+            self.logger.error(
+                f"WhatsApp request error for template {template_name}: "
+                f"{type(e).__name__}"
+            )
+        return False
 
     def verify(self, request: Request) -> JSONResponse | PlainTextResponse:
         """

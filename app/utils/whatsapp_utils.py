@@ -16,6 +16,7 @@ from app.models.message_models import (
     Row,
     Section,
     Template,
+    TemplateComponent,
     TemplateLanguage,
     TemplateMessage,
     TextMessage,
@@ -49,14 +50,27 @@ def get_text_payload(recipient: str, text: str) -> dict:
 
 
 def get_template_payload(
-    recipient: str, template_name: str, language_code: str = "en"
+    recipient: str,
+    template_name: str,
+    language_code: str = "en",
+    body_parameters: Optional[list[str]] = None,
 ) -> dict:
     """
     Generate payload for WhatsApp template message.
     """
+    components = None
+    if body_parameters:
+        # Meta rejects parameters with line breaks, tabs or repeated spaces.
+        parameters = [
+            {"type": "text", "text": " ".join(parameter.split())}
+            for parameter in body_parameters
+        ]
+        components = [TemplateComponent(type="body", parameters=parameters)]
+
     template = Template(
         name=template_name,
         language=TemplateLanguage(code=language_code),
+        components=components,
     )
     payload = TemplateMessage(to=recipient, template=template)
     return payload.model_dump()
