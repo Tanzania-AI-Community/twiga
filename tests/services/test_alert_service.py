@@ -9,15 +9,16 @@ from pydantic import SecretStr
 from app.clients.whatsapp_client import whatsapp_client
 from app.config import Environment, settings
 from app.main import app
+from app.services import alert_service
 
 SECRET = "test-app-secret"
 ADMINS = ["255700000001", "255700000002"]
 
 
-def alert(summary="12 errors in 5 minutes") -> dict:
+def alert(summary="12 errors in 5 minutes", name="ErrorSpike") -> dict:
     return {
         "status": "firing",
-        "labels": {"alertname": "ErrorSpike"},
+        "labels": {"alertname": name},
         "annotations": {"summary": summary} if summary else {},
     }
 
@@ -44,7 +45,19 @@ def send(monkeypatch) -> AsyncMock:
     monkeypatch.setattr(settings, "admin_alert_numbers", ",".join(ADMINS))
     monkeypatch.setattr(settings, "alert_template_id", "twiga_error_alert")
     monkeypatch.setattr(settings, "environment", Environment.PRODUCTION)
+    monkeypatch.setattr(alert_service, "_last_sent", {})
     return sender
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """Set the current time, in minutes."""
+
+    def set_minutes(minutes: float) -> None:
+        monkeypatch.setattr(alert_service, "monotonic", lambda: minutes * 60)
+
+    set_minutes(0)
+    return set_minutes
 
 
 def test_every_admin_receives_the_alert(send):
@@ -115,3 +128,29 @@ def test_failed_alerts_do_not_count_as_errors(send):
 
     logging.getLogger("tests.meta").error("a real error")
     assert logged_errors() == errors + 1
+
+
+def test_an_ongoing_problem_is_sent_again_after_an_hour(send, clock):
+    texts = []
+    for minutes in (0, 5, 59, 60, 65, 120):
+        clock(minutes)
+        assert post_alert().status_code == 200
+        texts.append(send.await_count // len(ADMINS))
+
+    assert texts == [1, 1, 1, 2, 2, 3]
+
+
+def test_another_kind_of_alert_is_not_held_back(send, clock):
+    post_alert(alert(name="ErrorSpike"))
+    post_alert(alert(name="FailedRequests"))
+
+    assert send.await_count == 2 * len(ADMINS)
+
+
+def test_an_alert_that_reached_nobody_is_tried_again(send, clock):
+    send.return_value = False
+    assert post_alert().status_code == 502
+
+    send.return_value = True
+    assert post_alert().status_code == 200
+    assert send.await_count == 2 * len(ADMINS)
