@@ -12,6 +12,7 @@ Start out by installing the [**uv**](https://docs.astral.sh/uv/) python package 
 
 ```bash
 $ uv sync
+$ uv run python scripts/download_assets.py
 $ source .venv/bin/activate
 ```
 
@@ -30,6 +31,11 @@ Start by creating a `.env` file in the main directory of Twiga and copy-paste th
 3. `DATABASE_URL` - If you want to modify the default database settings
 
 The remaining variables are pre-filled with default values suitable for mock WhatsApp development.
+
+To record and transcribe voice notes, you must also configure an audio provider
+and its API key. Follow [Audio input](./AUDIO_INPUT.md) for the supported
+ElevenLabs and Groq configurations. Text messages work without an audio
+provider key.
 
 ## 📊 LangSmith Tracing (Optional)
 
@@ -71,6 +77,28 @@ git clone https://github.com/Tanzania-AI-Community/mock-whatsapp.git
 
 2. Navigate to the mock WhatsApp directory and follow the README instructions to install dependencies and start the server.
 
+3. Configure the outgoing text receiver in Twiga's environment:
+
+```dotenv
+MOCK_WHATSAPP=True
+MOCK_WHATSAPP_API_URL=http://127.0.0.1:3000/api/whatsapp
+MOCK_WHATSAPP_TOKEN=change-me-local-token
+```
+
+Set the same local token in the mock's environment, along with `CHATBOT_CALLBACK_URL=http://127.0.0.1:8000/devhooks`. Keep the placeholder Meta values from the simple template; real Meta credentials are not needed.
+
+The mock displays accepted outgoing text, individual chunks, progress notifications, read receipts, and typing actions. Its local event log survives restarts. Media and interactive messages are not supported yet. Observer mode remains a separate read-only database view.
+
+When Twiga runs in Docker, try `http://host.docker.internal:3000/api/whatsapp` for the receiver URL. Host loopback connectivity depends on the Docker platform; verify that the container can reach the mock without exposing the host listener publicly.
+
+To run the transport integration test, start the mock with a temporary event directory and `CHATBOT_CALLBACK_URL=http://127.0.0.1:1/devhooks`, then run:
+
+```sh
+MOCK_WHATSAPP_TEST_URL=http://127.0.0.1:3000 uv run pytest tests/integration/test_mock_whatsapp_transport.py
+```
+
+This test uses the actual WhatsApp client and mock receiver, without model calls or database queries.
+
 ## 🖥️ Run the FastAPI application
 
 Run the following command to run the project:
@@ -88,5 +116,8 @@ make run
 ## 🥳 Testing your setup
 
 Once the application is running, you can interact with Twiga through the mock WhatsApp interface. The mock interface simulates the WhatsApp API, allowing you to test your bot's functionality without needing a real WhatsApp account.
+
+For microphone recording, transcription, and provider comparison instructions,
+see [Audio input](./AUDIO_INPUT.md#test-with-mock-whatsapp).
 
 For any issues or questions, join our [Discord](https://discord.gg/bCe2HfZY2C) and write your question in `⚒-tech-support`.

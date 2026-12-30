@@ -1,8 +1,11 @@
 import asyncio
 import logging
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from enum import Enum
 
-from sqlalchemy import func, text
+from sqlalchemy import JSON, Integer, cast, func, text, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import selectinload
 from sqlmodel import and_, delete, desc, exists, insert, or_, select
 from sqlmodel.sql.expression import SelectOfScalar
@@ -14,6 +17,9 @@ from app.database.models import (
     Chunk,
     Class,
     ClassResource,
+    ConversationSummaryBatch,
+    ConversationSummaryState,
+    ExamGenerationReservation,
     GeneratedExam,
     Message,
     Resource,
@@ -28,6 +34,313 @@ logger = logging.getLogger(__name__)
 # Bounds each retrieved chunk before it reaches an LLM prompt; a few badly
 # parsed chunks hold whole chapters (over 1 MB of text).
 MAX_CHUNK_CONTENT_CHARS = 8000
+
+# First key of pg_advisory_xact_lock(namespace, user_id), so these locks cannot
+# collide with other advisory locks keyed by user id.
+EXAM_RESERVATION_LOCK_NAMESPACE = 364
+
+
+@dataclass(frozen=True)
+class SummarySource:
+    id: int
+    role: enums.MessageRole
+    content: str
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class SummaryBatch:
+    id: int
+    sequence_number: int
+    covered_message_ids: tuple[int, ...]
+    first_message_at: datetime
+    last_message_at: datetime
+    summary_text: str
+    token_count: int
+
+
+@dataclass(frozen=True)
+class ConversationSummarySnapshot:
+    user_id: int
+    version: int | None
+    next_sequence_number: int
+    older_history_summary: str
+    token_count: int
+    compacted_through_batch: int
+    active_batches: tuple[SummaryBatch, ...]
+    covered_message_ids: frozenset[int]
+    pending_sources: tuple[SummarySource, ...]
+
+
+@dataclass(frozen=True)
+class RollupUpdate:
+    compacted_sequences: tuple[int, ...]
+    summary_text: str
+    token_count: int
+
+
+@dataclass(frozen=True)
+class SummaryUpdate:
+    user_id: int
+    expected_version: int | None
+    next_sequence_number: int
+    covered_message_ids: tuple[int, ...]
+    summary_text: str
+    token_count: int
+    rollup: RollupUpdate | None = None
+
+
+class SummaryWriteResult(str, Enum):
+    COMMITTED = "committed"
+    STALE = "stale"
+
+
+def is_summary_source_eligible(message: Message) -> bool:
+    """Shared text-history contract for summary counting, selection and rendering."""
+    return (
+        message.is_present_in_conversation
+        and message.role
+        in (
+            enums.MessageRole.system,
+            enums.MessageRole.user,
+            enums.MessageRole.assistant,
+        )
+        and not (message.role == enums.MessageRole.assistant and message.tool_calls)
+        and not (message.content or "").startswith(("[FLOW_SENT]", "[FLOW_COMPLETED]"))
+    )
+
+
+async def get_conversation_summary_snapshot(
+    user_id: int,
+) -> ConversationSummarySnapshot:
+    """Read detached context in one short PostgreSQL repeatable-read snapshot.
+
+    Coverage is exact, including compacted batches. No session or ORM objects are
+    returned, and the legacy ten-row history helper keeps its existing contract.
+    """
+    async with get_session() as session:
+        await session.execute(
+            text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        )
+        state = (
+            await session.execute(
+                select(ConversationSummaryState).where(
+                    ConversationSummaryState.user_id == user_id
+                )
+            )
+        ).scalar_one_or_none()
+        batches = list(
+            (
+                await session.execute(
+                    select(ConversationSummaryBatch)
+                    .where(ConversationSummaryBatch.user_id == user_id)
+                    .order_by(ConversationSummaryBatch.sequence_number)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        # Expand JSON on the server rather than creating one bind parameter for
+        # every archived message. Ranges/maximum IDs cannot account for gaps.
+        covered = select(
+            cast(
+                func.json_array_elements_text(
+                    ConversationSummaryBatch.covered_message_ids
+                ),
+                Integer,
+            )
+        ).where(ConversationSummaryBatch.user_id == user_id)
+        messages = (
+            (
+                await session.execute(
+                    select(Message)
+                    .where(
+                        Message.user_id == user_id,
+                        Message.is_present_in_conversation.is_(True),
+                        Message.id.not_in(covered),
+                    )
+                    .order_by(Message.created_at, Message.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return ConversationSummarySnapshot(
+            user_id=user_id,
+            version=state.version if state else None,
+            next_sequence_number=batches[-1].sequence_number + 1 if batches else 1,
+            older_history_summary=state.older_history_summary if state else "",
+            token_count=state.token_count if state else 0,
+            compacted_through_batch=state.compacted_through_batch if state else 0,
+            active_batches=tuple(
+                SummaryBatch(
+                    id=batch.id,
+                    sequence_number=batch.sequence_number,
+                    covered_message_ids=tuple(batch.covered_message_ids),
+                    first_message_at=batch.first_message_at,
+                    last_message_at=batch.last_message_at,
+                    summary_text=batch.summary_text,
+                    token_count=batch.token_count,
+                )
+                for batch in batches
+                if not batch.is_compacted
+            ),
+            covered_message_ids=frozenset(
+                i for batch in batches for i in batch.covered_message_ids
+            ),
+            pending_sources=tuple(
+                SummarySource(
+                    id=message.id,
+                    role=message.role,
+                    content=message.content or "",
+                    created_at=message.created_at,
+                )
+                for message in messages
+                if is_summary_source_eligible(message)
+            ),
+        )
+
+
+async def commit_conversation_summary(candidate: SummaryUpdate) -> SummaryWriteResult:
+    """CAS append and optional prefix compaction in one transaction; no LLM calls.
+
+    Invalid plans raise ValueError; database failures propagate after rollback.
+    Only an expected-version conflict returns STALE. Token counts must have been
+    computed on the complete final text by the model-compatible service counter.
+    """
+    ids = candidate.covered_message_ids
+    if (
+        not ids
+        or len(set(ids)) != len(ids)
+        or any(type(i) is not int or i <= 0 for i in ids)
+    ):
+        raise ValueError("Coverage must contain distinct positive message IDs")
+    if not candidate.summary_text.strip() or not 0 <= candidate.token_count <= 75000:
+        raise ValueError("Invalid batch text or token budget")
+    rollup = candidate.rollup
+    if rollup and (
+        not rollup.compacted_sequences
+        or not rollup.summary_text.strip()
+        or not 0 <= rollup.token_count <= 25000
+    ):
+        raise ValueError("Invalid rollup text, prefix or token budget")
+
+    async with get_session() as session:
+        # ON CONFLICT waits for a competing first writer, then returns no row.
+        # A failed first append rolls this insertion back along with its batch.
+        if candidate.expected_version is None:
+            statement = (
+                pg_insert(ConversationSummaryState)
+                .values(user_id=candidate.user_id, version=1)
+                .on_conflict_do_nothing(index_elements=["user_id"])
+                .returning(ConversationSummaryState.user_id)
+            )
+        else:
+            statement = (
+                update(ConversationSummaryState)
+                .where(
+                    ConversationSummaryState.user_id == candidate.user_id,
+                    ConversationSummaryState.version == candidate.expected_version,
+                )
+                .values(
+                    version=ConversationSummaryState.version + 1,
+                    updated_at=datetime.now(timezone.utc),
+                )
+                .returning(ConversationSummaryState.user_id)
+            )
+        if (await session.execute(statement)).scalar_one_or_none() is None:
+            return SummaryWriteResult.STALE
+
+        batches = list(
+            (
+                await session.execute(
+                    select(ConversationSummaryBatch)
+                    .where(ConversationSummaryBatch.user_id == candidate.user_id)
+                    .order_by(ConversationSummaryBatch.sequence_number)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        next_sequence = batches[-1].sequence_number + 1 if batches else 1
+        if candidate.next_sequence_number != next_sequence:
+            raise ValueError("Batch sequence does not match the locked state")
+        covered = {i for batch in batches for i in batch.covered_message_ids}
+        if covered.intersection(ids):
+            raise ValueError("Source coverage overlaps a committed batch")
+        # Pass coverage as one JSON value to avoid an unbounded expanding bind.
+        selected_ids = select(
+            cast(func.json_array_elements_text(cast(list(ids), JSON)), Integer)
+        )
+        messages = list(
+            (
+                await session.execute(
+                    select(Message)
+                    .where(
+                        Message.user_id == candidate.user_id,
+                        Message.id.in_(selected_ids),
+                    )
+                    .order_by(Message.created_at, Message.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if tuple(message.id for message in messages) != ids or not all(
+            is_summary_source_eligible(message) for message in messages
+        ):
+            raise ValueError("Coverage must be eligible sources in timestamp/ID order")
+
+        active = [batch for batch in batches if not batch.is_compacted]
+        prefix = []
+        if rollup:
+            prefix = active[: len(rollup.compacted_sequences)]
+            if tuple(
+                batch.sequence_number for batch in prefix
+            ) != rollup.compacted_sequences or len(prefix) > max(
+                0, len(active) + 1 - 5
+            ):
+                raise ValueError(
+                    "Compaction must be an older prefix retaining the latest five batches"
+                )
+        if (
+            sum(batch.token_count for batch in active[len(prefix) :])
+            + candidate.token_count
+            > 75000
+        ):
+            raise ValueError("Active recent summary budget exceeded")
+
+        for batch in prefix:
+            batch.is_compacted = True
+            batch.summary_text = ""
+            batch.token_count = 0
+        if rollup:
+            await session.execute(
+                update(ConversationSummaryState)
+                .where(ConversationSummaryState.user_id == candidate.user_id)
+                .values(
+                    older_history_summary=rollup.summary_text,
+                    token_count=rollup.token_count,
+                    compacted_through_batch=prefix[-1].sequence_number,
+                )
+            )
+        first, last = messages[0], messages[-1]
+        session.add(
+            ConversationSummaryBatch(
+                user_id=candidate.user_id,
+                sequence_number=next_sequence,
+                first_message_id=first.id,
+                last_message_id=last.id,
+                first_message_at=first.created_at,
+                last_message_at=last.created_at,
+                covered_message_ids=list(ids),
+                summary_text=candidate.summary_text,
+                token_count=candidate.token_count,
+            )
+        )
+        await session.flush()
+    return SummaryWriteResult.COMMITTED
+
 
 # TODO: Add custom Exceptions for better error handling
 
@@ -142,6 +455,227 @@ async def get_exam_by_id(exam_id: str) -> GeneratedExam | None:
         except Exception as e:
             logger.error("Failed to retrieve exam %s: %s", normalized_exam_id, str(e))
             raise Exception(f"Failed to retrieve exam: {str(e)}")
+
+
+async def _lock_exam_reservations(session, user_id: int) -> None:
+    """Serialise one user's reservations until the transaction ends, across workers."""
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(:namespace, :user_id)"),
+        {"namespace": EXAM_RESERVATION_LOCK_NAMESPACE, "user_id": user_id},
+    )
+
+
+def _require_timezone_aware(**values: datetime) -> None:
+    for name, value in values.items():
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError(f"{name} must be timezone-aware.")
+
+
+def _is_active_pending_slot(pending_since: datetime):
+    return and_(
+        ExamGenerationReservation.status == enums.ExamReservationStatus.pending,
+        ExamGenerationReservation.created_at >= pending_since,
+    )
+
+
+def _is_counted_slot(window_start: datetime, pending_since: datetime):
+    """Slots counted against the limit: completed since `window_start`, and
+    pending since `pending_since` (older pending ones belong to crashed runs)."""
+    return or_(
+        and_(
+            ExamGenerationReservation.status == enums.ExamReservationStatus.completed,
+            ExamGenerationReservation.created_at >= window_start,
+        ),
+        _is_active_pending_slot(pending_since),
+    )
+
+
+async def _check_exam_reservations(
+    session,
+    user_id: int,
+    request_key: str,
+    *,
+    limit: int,
+    window_start: datetime,
+    pending_since: datetime,
+    reuse_since: datetime,
+) -> tuple[ExamGenerationReservation | None, bool]:
+    """Return (same-request reservation, False) if one matches, else (None, slot_free).
+
+    A same request matches when it completed since `reuse_since` or is still
+    pending since `pending_since`.
+    """
+    Reservation = ExamGenerationReservation
+    Status = enums.ExamReservationStatus
+
+    same_request = await session.execute(
+        select(Reservation)
+        .where(
+            Reservation.user_id == user_id,
+            Reservation.request_key == request_key,
+            or_(
+                and_(
+                    Reservation.status == Status.completed,
+                    Reservation.exam_id.is_not(None),
+                    Reservation.completed_at >= reuse_since,
+                ),
+                _is_active_pending_slot(pending_since),
+            ),
+        )
+        .order_by(desc(Reservation.created_at))
+        .limit(1)
+    )
+    existing = same_request.scalar_one_or_none()
+    if existing is not None:
+        return existing, False
+
+    used = await session.execute(
+        select(func.count())
+        .select_from(Reservation)
+        .where(
+            Reservation.user_id == user_id,
+            _is_counted_slot(window_start, pending_since),
+        )
+    )
+    return None, used.scalar_one() < limit
+
+
+async def reserve_exam_generation(
+    user_id: int,
+    request_key: str,
+    *,
+    limit: int,
+    window_start: datetime,
+    pending_since: datetime,
+    reuse_since: datetime,
+) -> tuple[ExamGenerationReservation | None, bool]:
+    """Atomically return the user's matching reservation or take a new slot.
+
+    Returns:
+        (existing, False): the same request is reusable or still in progress.
+        (new, True): a new pending reservation, taken under the limit.
+        (None, False): the limit is reached.
+    """
+    _require_timezone_aware(
+        window_start=window_start, pending_since=pending_since, reuse_since=reuse_since
+    )
+
+    async with get_session() as session:
+        try:
+            await _lock_exam_reservations(session, user_id)
+            existing, slot_free = await _check_exam_reservations(
+                session,
+                user_id,
+                request_key,
+                limit=limit,
+                window_start=window_start,
+                pending_since=pending_since,
+                reuse_since=reuse_since,
+            )
+            if not slot_free:
+                return existing, False
+
+            reservation = ExamGenerationReservation(
+                user_id=user_id, request_key=request_key
+            )
+            session.add(reservation)
+            await session.flush()
+            return reservation, True
+        except Exception as e:
+            logger.error(
+                "Failed to reserve exam generation for user %s: %s", user_id, e
+            )
+            raise Exception(f"Failed to reserve exam generation: {str(e)}")
+
+
+async def preview_exam_generation(
+    user_id: int,
+    request_key: str,
+    *,
+    limit: int,
+    window_start: datetime,
+    pending_since: datetime,
+    reuse_since: datetime,
+) -> tuple[ExamGenerationReservation | None, bool]:
+    """Read-only reserve_exam_generation: no lock, nothing written.
+
+    Returns:
+        (existing, False): the same request is reusable or still in progress.
+        (None, True): a slot is free.
+        (None, False): the limit is reached.
+    """
+    _require_timezone_aware(
+        window_start=window_start, pending_since=pending_since, reuse_since=reuse_since
+    )
+
+    async with get_session() as session:
+        try:
+            return await _check_exam_reservations(
+                session,
+                user_id,
+                request_key,
+                limit=limit,
+                window_start=window_start,
+                pending_since=pending_since,
+                reuse_since=reuse_since,
+            )
+        except Exception as e:
+            logger.error(
+                "Failed to preview exam generation for user %s: %s", user_id, e
+            )
+            raise Exception(f"Failed to preview exam generation: {str(e)}")
+
+
+async def get_oldest_counted_exam_slot_at(
+    user_id: int, *, window_start: datetime, pending_since: datetime
+) -> datetime | None:
+    """Creation time of the user's oldest slot still counted against the limit."""
+    _require_timezone_aware(window_start=window_start, pending_since=pending_since)
+
+    async with get_session() as session:
+        try:
+            result = await session.execute(
+                select(func.min(ExamGenerationReservation.created_at)).where(
+                    ExamGenerationReservation.user_id == user_id,
+                    _is_counted_slot(window_start, pending_since),
+                )
+            )
+            oldest = result.scalar_one()
+        except Exception as e:
+            logger.error("Failed to read exam slots for user %s: %s", user_id, e)
+            raise Exception(f"Failed to read exam slots: {str(e)}")
+
+    if oldest is not None and oldest.tzinfo is None:
+        return oldest.replace(tzinfo=timezone.utc)
+    return oldest
+
+
+async def _update_exam_reservation(reservation_id: str, **values) -> None:
+    async with get_session() as session:
+        try:
+            await session.execute(
+                update(ExamGenerationReservation)
+                .where(ExamGenerationReservation.id == reservation_id)
+                .values(**values)
+            )
+        except Exception as e:
+            logger.error("Failed to update exam reservation %s: %s", reservation_id, e)
+            raise Exception(f"Failed to update exam reservation: {str(e)}")
+
+
+async def mark_exam_reservation_completed(reservation_id: str, exam_id: str) -> None:
+    await _update_exam_reservation(
+        reservation_id,
+        status=enums.ExamReservationStatus.completed,
+        exam_id=exam_id,
+        completed_at=datetime.now(timezone.utc),
+    )
+
+
+async def mark_exam_reservation_failed(reservation_id: str) -> None:
+    await _update_exam_reservation(
+        reservation_id, status=enums.ExamReservationStatus.failed
+    )
 
 
 async def get_user_by_waid(wa_id: str) -> User | None:
@@ -300,6 +834,37 @@ async def create_new_message(message: Message) -> Message:
         except Exception as e:
             logger.error(f"Error creating message for user {message.user_id}: {str(e)}")
             raise Exception(f"Failed to create message: {str(e)}")
+
+
+async def update_message(
+    message: Message,
+    *,
+    content: str | None = None,
+    is_present_in_conversation: bool | None = None,
+) -> None:
+    """Update the given fields in the same history row, not a second message."""
+    if message.id is None:
+        raise ValueError("Cannot update an unpersisted message")
+    values = {
+        field: value
+        for field, value in (
+            ("content", content),
+            ("is_present_in_conversation", is_present_in_conversation),
+        )
+        if value is not None
+    }
+    if not values:
+        return
+    async with get_session() as session:
+        result = await session.execute(
+            update(Message)
+            .where(Message.id == message.id, Message.user_id == message.user_id)
+            .values(**values)
+        )
+        if result.rowcount != 1:
+            raise ValueError("Message no longer exists")
+    for field, value in values.items():
+        setattr(message, field, value)
 
 
 async def create_new_message_by_fields(

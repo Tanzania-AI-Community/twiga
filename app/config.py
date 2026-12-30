@@ -4,7 +4,8 @@ This module sets the env configs for our WhatsApp app.
 
 import os
 from enum import Enum
-from typing import Optional
+from typing import Literal, Optional
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -42,10 +43,54 @@ class EmbeddingProvider(str, Enum):
     MODAL = BaseProviders.MODAL.value
 
 
+class AudioTranscriptionProvider(str, Enum):
+    ELEVENLABS = "elevenlabs"
+    GROQ = "groq"
+
+
+SUPPORTED_AUDIO_TRANSCRIPTION_MODELS = {
+    AudioTranscriptionProvider.ELEVENLABS: {"scribe_v2"},
+    AudioTranscriptionProvider.GROQ: {"whisper-large-v3-turbo"},
+}
+
+
 class Prompt(str, Enum):
     """Enumeration for system prompt names."""
 
     TWIGA_AGENT_SYSTEM = "twiga_agent_system"
+    IMAGE_INTERPRETER_SYSTEM = "image_interpreter_system"
+
+
+class ImageInputSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=os.getenv("TWIGA_ENV", ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    image_input_enabled: bool = False
+    vision_base_url: str = ""
+    vision_model: str = ""
+    vision_api_key: SecretStr = SecretStr("")
+    vision_timeout_seconds: float = Field(default=30, gt=0)
+
+    @model_validator(mode="after")
+    def require_vision_configuration(self):
+        if self.image_input_enabled:
+            if not all(
+                value.strip()
+                for value in (
+                    self.vision_base_url,
+                    self.vision_model,
+                    self.vision_api_key.get_secret_value(),
+                )
+            ):
+                raise ValueError(
+                    "Image input requires VISION_BASE_URL, VISION_MODEL and VISION_API_KEY"
+                )
+            if not self.vision_base_url.startswith("https://"):
+                raise ValueError("VISION_BASE_URL must use HTTPS")
+        return self
 
 
 # Store configurations for the app
@@ -56,6 +101,7 @@ class Settings(BaseSettings):
         extra="ignore",
         case_sensitive=False,
         env_nested_delimiter="__",
+        hide_input_in_errors=True,
     )
     """ REQUIRED SETTINGS """
     # Meta settings
@@ -70,9 +116,26 @@ class Settings(BaseSettings):
 
     # WhatsApp mock
     mock_whatsapp: bool = False
+    mock_whatsapp_api_url: Optional[str] = None
+    mock_whatsapp_token: Optional[SecretStr] = None
+
+    # Inbound audio transcription
+    audio_transcription_provider: AudioTranscriptionProvider = (
+        AudioTranscriptionProvider.ELEVENLABS
+    )
+    audio_transcription_model: str = "scribe_v2"
+    audio_transcription_timeout_seconds: float = Field(default=60, gt=0)
+    elevenlabs_api_key: SecretStr | None = None
+    groq_api_key: SecretStr | None = None
 
     # Message limiting settings
     message_character_limit: int = 65000
+
+    # Exam generation limiting settings
+    exam_generation_limit: int = Field(default=5, gt=0)
+    exam_generation_window_days: int = Field(default=7, gt=0)
+    exam_reuse_window_minutes: int = Field(default=30, gt=0)
+    exam_reservation_timeout_minutes: int = Field(default=30, gt=0)
 
     # Database settings
     database_url: SecretStr
@@ -116,6 +179,32 @@ class Settings(BaseSettings):
             return v.lower() in ("true", "True")
         return False
 
+    @model_validator(mode="after")
+    def validate_mock_transport(self):
+        if not self.mock_whatsapp:
+            return self
+        if self.environment not in (Environment.LOCAL, Environment.DEVELOPMENT):
+            raise ValueError(
+                "Mock WhatsApp requires a local or development environment"
+            )
+        url = urlsplit(self.mock_whatsapp_api_url or "")
+        if (
+            url.scheme != "http"
+            or url.hostname
+            not in ("localhost", "127.0.0.1", "::1", "host.docker.internal")
+            or url.username
+            or url.password
+            or url.query
+            or url.fragment
+        ):
+            raise ValueError("MOCK_WHATSAPP_API_URL must be a local HTTP URL")
+        if (
+            not self.mock_whatsapp_token
+            or not self.mock_whatsapp_token.get_secret_value().strip()
+        ):
+            raise ValueError("MOCK_WHATSAPP_TOKEN is required in mock mode")
+        return self
+
 
 class LLMSettings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -136,6 +225,45 @@ class LLMSettings(BaseSettings):
     llm_name: str = Field(
         default=yaml_config["llm"]["model_name"], validation_alias="llm_model_name"
     )
+    together_fallback_models: list[str] = Field(
+        default=(yaml_config["llm"].get("together") or {}).get("fallback_models", []),
+        validation_alias="llm_fallback_models",
+        max_length=4,
+    )
+    together_attempt_timeout: float = Field(
+        default=(yaml_config["llm"].get("together") or {}).get("attempt_timeout", 60),
+        validation_alias="llm_failover_attempt_timeout",
+        gt=0,
+        allow_inf_nan=False,
+    )
+    together_total_timeout: float = Field(
+        default=(yaml_config["llm"].get("together") or {}).get("total_timeout", 180),
+        validation_alias="llm_failover_total_timeout",
+        gt=0,
+        allow_inf_nan=False,
+    )
+    together_cooldown_seconds: float = Field(
+        default=(yaml_config["llm"].get("together") or {}).get("cooldown_seconds", 60),
+        validation_alias="llm_failover_cooldown_seconds",
+        ge=0,
+        allow_inf_nan=False,
+    )
+
+    @field_validator("llm_name", mode="before")
+    @classmethod
+    def fallback_blank_model_name(cls, value):
+        # Environment templates historically included LLM_MODEL_NAME=.
+        return (value.strip() if isinstance(value, str) else value) or yaml_config[
+            "llm"
+        ]["model_name"]
+
+    @field_validator("together_fallback_models")
+    @classmethod
+    def validate_fallback_models(cls, models):
+        models = [model.strip() for model in models]
+        if any(not model for model in models):
+            raise ValueError("Fallback model names must not be blank")
+        return list(dict.fromkeys(models))
 
     ollama_base_url: str = "http://host.docker.internal:11434/v1"
     ollama_model_name: Optional[str] = yaml_config["llm"]["ollama"]["model_name"]
@@ -166,6 +294,28 @@ class LLMSettings(BaseSettings):
 
     # Agent settings
     MAX_AGENT_ITERATIONS: int = yaml_config["llm"]["agent"]["max_agent_iterations"]
+
+
+class ConversationSummarySettings(BaseModel):
+    """Fixed first-trial limits, separate from full-request context accounting."""
+
+    model_config = {"validate_default": True}
+
+    chunk_characters: Literal[1500] = yaml_config["conversation_summary"][
+        "chunk_characters"
+    ]
+    soft_chunks: Literal[25] = yaml_config["conversation_summary"]["soft_chunks"]
+    hard_chunks: Literal[30] = yaml_config["conversation_summary"]["hard_chunks"]
+    retained_batches: Literal[5] = yaml_config["conversation_summary"][
+        "retained_batches"
+    ]
+    recent_tokens: Literal[75000] = yaml_config["conversation_summary"]["recent_tokens"]
+    rollup_tokens: Literal[25000] = yaml_config["conversation_summary"]["rollup_tokens"]
+    operation_timeout_seconds: Literal[60] = 60
+    shortening_attempts: Literal[2] = 2
+
+
+summary_settings = ConversationSummarySettings()
 
 
 class EmbeddingSettings(BaseSettings):
@@ -310,3 +460,4 @@ def initialize_settings():
 
 
 settings, llm_settings, embedding_settings, tool_settings = initialize_settings()
+image_input_settings = ImageInputSettings()

@@ -2,10 +2,11 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from app.clients.agent_client import AgentClient
-from app.clients.client_base import BUFFERED_RESPONSE
+from app.clients.client_base import BUFFERED_RESPONSE, GeneratedResponse
+from app.services.conversation_summary_service import SummaryRequestContext
 from app.database.enums import MessageRole
 from app.database.models import Message, User
 
@@ -34,11 +35,18 @@ async def test_concurrent_generate_response_buffers_without_overlapping_llm_call
             await asyncio.sleep(0.05)
         return AIMessage(content=f"answer-{llm_call_count}")
 
+    async def build_api_messages(user, messages_to_process, prompt=None):
+        api_messages = [SystemMessage(content="system")]
+        for message in messages_to_process:
+            api_messages.append(HumanMessage(content=message.content or ""))
+        message_ids = tuple(
+            message.id if message.id is not None else index
+            for index, message in enumerate(messages_to_process, start=1)
+        )
+        return api_messages, SummaryRequestContext(user.id, message_ids, message_ids)
+
     with (
-        patch(
-            "app.clients.client_base.get_user_message_history",
-            AsyncMock(return_value=[]),
-        ),
+        patch.object(client, "_build_api_messages", build_api_messages),
         patch(
             "app.clients.agent_client.async_llm_request",
             AsyncMock(side_effect=slow_llm_request),
@@ -54,6 +62,8 @@ async def test_concurrent_generate_response_buffers_without_overlapping_llm_call
         first_result = await first_task
 
     assert buffered is BUFFERED_RESPONSE
-    assert first_result is not None
+    assert isinstance(first_result, GeneratedResponse)
     assert llm_call_count >= 1
-    assert all(message.role == MessageRole.assistant for message in first_result)
+    assert all(
+        message.role == MessageRole.assistant for message in first_result.messages
+    )
