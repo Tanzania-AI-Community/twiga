@@ -1,0 +1,30 @@
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: Twiga admins
+    receivers:
+      - uid: twiga-admins-email
+        type: email
+        # Fewer errors do not prove that the cause is fixed, so only report problems
+        disableResolveMessage: true
+        settings:
+          addresses: ${ALERT_EMAIL_RECIPIENTS}
+          subject: "Twiga alert: {{ .CommonAnnotations.summary }}"
+          message: |-
+            {{ .CommonAnnotations.summary }}.
+            Check the Twiga logs in Render.
+
+  # Separate, because admins do want to know when Twiga is back
+  - orgId: 1
+    name: Twiga admins (availability)
+    receivers:
+      - uid: twiga-admins-availability-email
+        type: email
+        disableResolveMessage: false
+        settings:
+          addresses: ${ALERT_EMAIL_RECIPIENTS}
+          subject: '{{ if eq .Status "resolved" }}Twiga is back up{{ else }}Twiga alert: {{ .CommonAnnotations.summary }}{{ end }}'
+          message: |-
+            {{ if eq .Status "resolved" }}Twiga is reachable again.{{ else }}{{ .CommonAnnotations.summary }}.
+            Check the Twiga service in Render.{{ end }}

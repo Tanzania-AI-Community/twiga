@@ -1,0 +1,130 @@
+# Each rule has three parts: A queries Prometheus, B takes the latest value of A, and
+# C decides whether to alert. entrypoint.sh fills in the __ALERT_*__ thresholds. The
+# summary is the text that admins receive.
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: twiga-errors
+    folder: Twiga Alerts
+    interval: 30s
+    rules:
+      - uid: twiga-error-spike
+        title: Error spike
+        condition: C
+        for: 0s
+        # Stay quiet when Prometheus restarts or is briefly unreachable
+        noDataState: OK
+        execErrState: KeepLast
+        annotations:
+          summary: "{{ $values.B }} errors in the last 5 minutes"
+        notification_settings: &notify_admins
+          receiver: Twiga admins
+          group_by: [grafana_folder, alertname]
+          group_wait: 0s
+          # Must be shorter than the time a rule stays active (its query window), or a
+          # spike soon after another one can end before Grafana reports it
+          group_interval: 1m
+          # Remind admins every hour while the problem lasts
+          repeat_interval: 1h
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 300, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: round(sum(increase(twiga_log_errors_total[5m])))
+          - &latest_value
+            refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, reducer: last, expression: A }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: math
+              expression: $B >= __ALERT_ERROR_THRESHOLD__
+
+      - uid: twiga-failed-requests
+        title: Failed requests
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: KeepLast
+        annotations:
+          summary: "{{ $values.B }} failed requests in the last 5 minutes"
+        notification_settings: *notify_admins
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 300, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: round(sum(increase(http_requests_total{status="5xx"}[5m])))
+          - *latest_value
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: math
+              expression: $B >= __ALERT_FAILED_REQUEST_THRESHOLD__
+
+      - uid: twiga-bad-signatures
+        title: Rejected webhook signatures
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: KeepLast
+        annotations:
+          summary: "{{ $values.B }} webhook requests with an invalid signature in the last 2 minutes"
+        notification_settings: *notify_admins
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 300, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: round(sum(increase(twiga_webhook_signature_failures_total[2m])))
+          - *latest_value
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: math
+              expression: $B >= __ALERT_BAD_SIGNATURE_THRESHOLD__
+
+      - uid: twiga-unreachable
+        title: Twiga unreachable
+        condition: C
+        # Long enough to ignore a restart
+        for: 3m
+        # Without data nobody knows whether Twiga is back, so do not report that it is
+        noDataState: KeepLast
+        execErrState: KeepLast
+        annotations:
+          summary: "Twiga has been unreachable for at least 3 minutes"
+        notification_settings:
+          receiver: Twiga admins (availability)
+          group_by: [grafana_folder, alertname]
+          group_wait: 0s
+          group_interval: 1m
+          repeat_interval: 1h
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 300, to: 0 }
+            model:
+              refId: A
+              instant: true
+              # Prometheus sets this to 0 when it cannot read Twiga's metrics
+              expr: min(up{job="twiga-app"})
+          - *latest_value
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: math
+              expression: $B < 1
