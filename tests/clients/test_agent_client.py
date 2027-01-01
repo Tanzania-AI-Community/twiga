@@ -1,9 +1,10 @@
+import json
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
@@ -17,7 +18,10 @@ from app.clients.client_base import (
 from app.database import db
 from app.database.enums import MessageRole
 from app.database.models import Message, User
-from app.services.conversation_summary_service import ConversationSummaryService
+from app.services.conversation_summary_service import (
+    ConversationSummaryService,
+    SummaryRequestContext,
+)
 from tests.database import conversation_summary_fixtures as summary_fixtures
 
 
@@ -234,6 +238,201 @@ async def test_generate_response_requires_user_id() -> None:
             user=user,
             message=_make_user_message("hello"),
         )
+
+
+def _stub_build_api_messages(
+    monkeypatch: pytest.MonkeyPatch, client: AgentClient
+) -> None:
+    async def build_api_messages(user, messages_to_process, prompt=None):
+        api_messages = [SystemMessage(content="system")]
+        for message in messages_to_process:
+            api_messages.append(HumanMessage(content=message.content or ""))
+        message_ids = tuple(
+            message.id if message.id is not None else index
+            for index, message in enumerate(messages_to_process, start=1)
+        )
+        return api_messages, SummaryRequestContext(user.id, message_ids, message_ids)
+
+    monkeypatch.setattr(client, "_build_api_messages", build_api_messages)
+
+
+@pytest.mark.asyncio
+async def test_generate_response_returns_single_assistant_message_without_tools(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = AgentClient()
+    user = _make_user()
+    incoming_message = _make_user_message("Explain fractions briefly.")
+    _stub_build_api_messages(monkeypatch, client)
+
+    with patch(
+        "app.clients.agent_client.async_llm_request",
+        AsyncMock(return_value=AIMessage(content="Fractions represent parts.")),
+    ):
+        response = await client.generate_response(user, incoming_message)
+
+    assert isinstance(response, GeneratedResponse)
+    assert len(response.messages) == 1
+    assert response.messages[0].role == MessageRole.assistant
+    assert response.messages[0].content == "Fractions represent parts."
+
+
+@pytest.mark.asyncio
+async def test_generate_response_clears_assistant_content_when_tool_calls_present(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = AgentClient()
+    user = _make_user()
+    incoming_message = _make_user_message("Create a quick quiz.")
+    _stub_build_api_messages(monkeypatch, client)
+
+    tool_response = AIMessage(
+        content="I'll generate that for you.",
+        tool_calls=[
+            {
+                "name": "generate_exercise",
+                "args": {"query": "quiz", "class_id": 3},
+                "id": "call_tool_1",
+            }
+        ],
+    )
+    final_response = AIMessage(content="Here is your quiz.")
+
+    with (
+        patch(
+            "app.clients.agent_client.async_llm_request",
+            AsyncMock(side_effect=[tool_response, final_response]),
+        ),
+        patch.object(client, "_tool_call_notification", AsyncMock()),
+        patch.object(
+            client.tool_manager,
+            "process_tool_calls",
+            AsyncMock(
+                return_value=[
+                    Message(
+                        user_id=user.id,
+                        role=MessageRole.tool,
+                        content="Quiz content.",
+                        tool_call_id="call_tool_1",
+                        tool_name="generate_exercise",
+                    )
+                ]
+            ),
+        ),
+    ):
+        response = await client.generate_response(user, incoming_message)
+
+    assert isinstance(response, GeneratedResponse)
+    assert response.messages[0].content is None
+    assert response.messages[0].tool_calls is not None
+    assert response.messages[-1].role == MessageRole.assistant
+    assert response.messages[-1].content == "Here is your quiz."
+
+
+@pytest.mark.asyncio
+async def test_generate_response_recovers_malformed_tool_call_from_content(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = AgentClient()
+    user = _make_user()
+    incoming_message = _make_user_message("Generate one algebra question.")
+    _stub_build_api_messages(monkeypatch, client)
+
+    malformed_tool_payload = json.dumps(
+        {
+            "name": "generate_exercise",
+            "parameters": {"query": "algebra", "class_id": 2},
+        }
+    )
+
+    with (
+        patch(
+            "app.clients.agent_client.async_llm_request",
+            AsyncMock(
+                side_effect=[
+                    AIMessage(content=malformed_tool_payload),
+                    AIMessage(content="Done."),
+                ]
+            ),
+        ),
+        patch.object(client, "_tool_call_notification", AsyncMock()),
+        patch.object(
+            client.tool_manager,
+            "process_tool_calls",
+            AsyncMock(
+                return_value=[
+                    Message(
+                        user_id=user.id,
+                        role=MessageRole.tool,
+                        content="Question text.",
+                        tool_call_id="call_recovered",
+                        tool_name="generate_exercise",
+                    )
+                ]
+            ),
+        ) as mock_process_tool_calls,
+    ):
+        response = await client.generate_response(user, incoming_message)
+
+    assert isinstance(response, GeneratedResponse)
+    mock_process_tool_calls.assert_awaited_once()
+    assert mock_process_tool_calls.await_args.args[0][0]["function"]["name"] == (
+        "generate_exercise"
+    )
+
+
+@pytest.mark.asyncio
+async def test_generate_response_surfaces_tool_execution_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = AgentClient()
+    user = _make_user()
+    incoming_message = _make_user_message("Solve this equation.")
+    _stub_build_api_messages(monkeypatch, client)
+
+    tool_response = AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "name": "solve_equation",
+                "args": {"equation": "x + 1 = 2"},
+                "id": "call_solve",
+            }
+        ],
+    )
+
+    with (
+        patch(
+            "app.clients.agent_client.async_llm_request",
+            AsyncMock(
+                side_effect=[tool_response, AIMessage(content="I could not solve it.")]
+            ),
+        ),
+        patch.object(client, "_tool_call_notification", AsyncMock()),
+        patch.object(
+            client.tool_manager,
+            "process_tool_calls",
+            AsyncMock(
+                return_value=[
+                    Message(
+                        user_id=user.id,
+                        role=MessageRole.tool,
+                        content=json.dumps({"error": "tool failed"}),
+                        tool_call_id="call_solve",
+                        tool_name="solve_equation",
+                    )
+                ]
+            ),
+        ),
+    ):
+        response = await client.generate_response(user, incoming_message)
+
+    assert isinstance(response, GeneratedResponse)
+    tool_messages = [
+        message for message in response.messages if message.role == MessageRole.tool
+    ]
+    assert len(tool_messages) == 1
+    assert "error" in tool_messages[0].content
 
 
 summary_pg = summary_fixtures.summary_pg

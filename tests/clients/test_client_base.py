@@ -289,6 +289,67 @@ def test_formatter_rejects_summary_overlap_with_any_raw_or_current_source(covere
         )
 
 
+def test_format_messages_excludes_duplicate_tail_from_database_history() -> None:
+    from datetime import datetime, timedelta, timezone
+
+    client = DummyClient()
+    user = User(id=1, name="Test User", wa_id="255700000001")
+    start = datetime(2026, 4, 1, tzinfo=timezone.utc)
+
+    new_messages = [
+        Message(
+            id=3,
+            user_id=1,
+            role=enums.MessageRole.user,
+            content="latest question",
+            is_present_in_conversation=True,
+            created_at=start + timedelta(seconds=3),
+        ),
+    ]
+    database_messages = [
+        Message(
+            id=1,
+            user_id=1,
+            role=enums.MessageRole.user,
+            content="older question",
+            is_present_in_conversation=True,
+            created_at=start,
+        ),
+        Message(
+            id=2,
+            user_id=1,
+            role=enums.MessageRole.assistant,
+            content="older answer",
+            is_present_in_conversation=True,
+            created_at=start + timedelta(seconds=1),
+        ),
+        Message(
+            id=3,
+            user_id=1,
+            role=enums.MessageRole.user,
+            content="latest question",
+            is_present_in_conversation=True,
+            created_at=start + timedelta(seconds=2),
+        ),
+    ]
+
+    result = client._format_messages(
+        new_messages=new_messages,
+        database_messages=database_messages,
+        user=user,
+        prompt=Prompt.TWIGA_AGENT_SYSTEM,
+    )
+
+    non_system = [
+        entry for entry in result if entry["role"] != enums.MessageRole.system
+    ]
+    assert [(entry["role"], entry["content"]) for entry in non_system] == [
+        (enums.MessageRole.user.value, "older question"),
+        (enums.MessageRole.assistant.value, "older answer"),
+        (enums.MessageRole.user.value, "latest question"),
+    ]
+
+
 @pytest.mark.asyncio
 async def test_preprocess_requires_snapshot_and_preserves_explicit_empty():
     client = DummyClient()
