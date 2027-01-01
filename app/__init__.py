@@ -7,6 +7,7 @@ import logging
 from colorlog import ColoredFormatter
 
 from app.config import settings
+from app.monitoring.error_log_handler import install_error_log_handler
 
 # Configure color logging
 formatter = ColoredFormatter(
@@ -39,6 +40,9 @@ else:
 if logger.hasHandlers():
     logger.handlers.clear()
 logger.addHandler(handler)
+
+# Count error logs so that spikes can trigger an alert
+install_error_log_handler()
 
 
 # Remove the unnecessary info loggers
