@@ -18,15 +18,19 @@ services:
 
   grafana:
     build:
-      context: ..
-      dockerfile: monitoring/grafana/Dockerfile
+      context: ./grafana
     restart: unless-stopped
     environment:
       - PROMETHEUS_HOST=prometheus
       - PROMETHEUS_PORT=9090
       - GF_AUTH_ANONYMOUS_ENABLED=false
       - GF_AUTH_DISABLE_LOGIN_FORM=false
-      - GF_PATHS_PROVISIONING=/tmp/provisioning
+      # Alert emails go to the Mailpit inbox and never leave this machine
+      - GF_SMTP_ENABLED=true
+      - GF_SMTP_HOST=mailpit:1025
+      - GF_SMTP_FROM_ADDRESS=twiga@example.com
+      - GF_SMTP_FROM_NAME=Twiga Alerts
+      - ALERT_EMAIL_RECIPIENTS=admin@example.com
       # Optional local admin creds (prod should be secrets in Render)
       - GF_SECURITY_ADMIN_USER=admin
       - GF_SECURITY_ADMIN_PASSWORD=admin
@@ -39,6 +43,12 @@ services:
         condition: service_started
     extra_hosts:
       - "host.docker.internal:host-gateway"
+
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    restart: unless-stopped
+    ports:
+      - "8025:8025"
 
 volumes:
   prometheus-data:
