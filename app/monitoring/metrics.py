@@ -43,6 +43,24 @@ messages_generated_total = Counter(
     ["feature"],
 )
 
+# Unlabelled so it is exported as 0 from startup. A labelled series only appears
+# with its first error, and Prometheus would miss that first jump in a spike.
+log_errors_total = Counter(
+    "twiga_log_errors_total",
+    "Total logs at ERROR level or above.",
+)
+
+log_errors_by_logger_total = Counter(
+    "twiga_log_errors_by_logger_total",
+    "Logs at ERROR level or above by logger name.",
+    ["logger"],
+)
+
+webhook_signature_failures_total = Counter(
+    "twiga_webhook_signature_failures_total",
+    "Webhook requests rejected because of an invalid signature.",
+)
+
 
 def record_whatsapp_event(event: str) -> None:
     """Increment webhook request counter for the provided event name."""
@@ -75,6 +93,17 @@ def record_messages_generated(feature: str, count: int = 1) -> None:
     if count < 1:
         return
     messages_generated_total.labels(feature=feature).inc(count)
+
+
+def record_log_error(logger_name: str) -> None:
+    """Record a log at ERROR level or above, in total and by logger."""
+    log_errors_total.inc()
+    log_errors_by_logger_total.labels(logger=logger_name).inc()
+
+
+def record_webhook_signature_failure() -> None:
+    """Record a webhook request rejected because of an invalid signature."""
+    webhook_signature_failures_total.inc()
 
 
 def track_messages(feature: str, *, count: int = 1) -> Callable:

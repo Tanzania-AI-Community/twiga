@@ -195,6 +195,53 @@
       ],
       "title": "HTTP Error Rate",
       "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 8
+      },
+      "id": 4,
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum(increase(twiga_log_errors_total[5m]))",
+          "legendFormat": "Total",
+          "refId": "A"
+        },
+        {
+          "expr": "sum by (logger) (increase(twiga_log_errors_by_logger_total[5m]))",
+          "legendFormat": "{{logger}}",
+          "refId": "B"
+        }
+      ],
+      "title": "Errors by Logger (last 5 minutes)",
+      "type": "timeseries"
     }
   ],
   "refresh": "30s",
