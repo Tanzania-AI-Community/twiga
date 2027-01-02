@@ -173,6 +173,7 @@ class AgentClient(ClientBase):
             async with processor.lock:
                 # A tool is announced at most once per turn
                 notified_tools: set[str] = set()
+                processed_messages: list[Message] = [message]
                 try:
                     if prepare and (error_key := await prepare()):
                         self.logger.info(
@@ -186,6 +187,7 @@ class AgentClient(ClientBase):
                     hard_protected = False
                     while True:
                         captured = tuple(processor.get_pending_messages())
+                        processed_messages = list(captured)
                         original_count = len(captured)
                         api_messages, summary_context = await self._preprocess_messages(
                             user=user,
@@ -283,9 +285,10 @@ class AgentClient(ClientBase):
                     self.logger.error(f"Error processing messages in agent loop: {e}")
                     return None
                 finally:
-                    # This always runs, whether we returned above or an exception occurred.
-                    self.logger.debug("Clearing message buffer")
-                    processor.clear_messages()
+                    # Remove only the messages handled by this batch so any late
+                    # arrivals buffered concurrently are never silently dropped.
+                    self.logger.debug("Removing processed messages from buffer")
+                    processor.remove(processed_messages)
         finally:
             # Outside the lock: an idle processor can only be removed once released
             self._cleanup_processor(user.id)

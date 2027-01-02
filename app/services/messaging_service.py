@@ -41,6 +41,7 @@ from app.services.exam_delivery_service import (
 from app.services.flows.flow_service import flow_client
 from app.services.lesson_plan_pdf_generation_service import render_lesson_plan_pdf
 from app.services.onboarding_service import usable_display_name
+from app.services.user_turn_coordinator import user_turn_coordinator
 from app.tools.registry import ToolName
 from app.tools.tool_code.create_lesson_plan.main import format_lesson_plan_as_text
 from app.utils.string_manager import StringCategory, strings
@@ -187,10 +188,11 @@ class MessagingService:
     async def handle_chat_message(
         self, user: models.User, user_message: models.Message
     ) -> JSONResponse:
-        if await self._save_profile_name_reply(user, user_message):
-            return JSONResponse(content={"status": "ok"}, status_code=200)
+        async with user_turn_coordinator.user_turn(user.id):
+            if await self._save_profile_name_reply(user, user_message):
+                return JSONResponse(content={"status": "ok"}, status_code=200)
 
-        return await self._generate_and_deliver(user, user_message)
+            return await self._generate_and_deliver(user, user_message)
 
     async def handle_image_message(
         self, user: models.User, user_message: models.Message, image_payload: dict
@@ -202,16 +204,17 @@ class MessagingService:
             image_error = await self._prepare_image_message(user_message, image_payload)
             return image_error
 
-        # Read under the user's turn, so a text sent right after the photo waits for it
-        llm_responses = await agent_client.generate_response(
-            user=user, message=user_message, prepare=prepare_image
-        )
-        if image_error:
-            # Sent before the reply to any text that arrived while the photo was read
-            await self._send_image_error(user, image_error)
-        if isinstance(llm_responses, PreparationFailed):
-            return JSONResponse(content={"status": "ok"}, status_code=200)
-        return await self._deliver_llm_responses(user, llm_responses)
+        # Hold the user turn lock across preparation, generation, persistence, and delivery
+        async with user_turn_coordinator.user_turn(user.id):
+            llm_responses = await agent_client.generate_response(
+                user=user, message=user_message, prepare=prepare_image
+            )
+            if image_error:
+                # Sent before the reply to any text that arrived while the photo was read
+                await self._send_image_error(user, image_error)
+            if isinstance(llm_responses, PreparationFailed):
+                return JSONResponse(content={"status": "ok"}, status_code=200)
+            return await self._deliver_llm_responses(user, llm_responses)
 
     async def _prepare_image_message(
         self, user_message: models.Message, image_payload: dict
