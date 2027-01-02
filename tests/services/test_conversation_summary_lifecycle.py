@@ -95,6 +95,9 @@ async def assert_archive(factory, originals):
     async with factory() as session:
         rows = {m.id: m for m in (await session.execute(select(Message))).scalars()}
     for original in originals:
+        if original.id not in rows:
+            # Issue #383: summarized originals are deleted with their batch.
+            continue
         actual = rows[original.id]
         assert (
             actual.content,

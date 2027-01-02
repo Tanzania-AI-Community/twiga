@@ -52,7 +52,12 @@ Compaction hubadilisha rollup na kuashiria prefix imefanyiwa compaction, ikifuta
 na idadi ya tokeni za batch hizo huku ikihifadhi endpoints na coverage kamili.
 Mpaka wa `compacted_through_batch` huonyesha batch zote zilizochakatwa, si
 kwamba taarifa zake zote zimebaki kwenye rollup mpya.
-Batch mpya, rollup, archival na toleo huandikwa pamoja. Ujumbe asilia na shughuli
+Batch mpya, rollup, archival na toleo huandikwa pamoja. Baada ya batch kuhifadhiwa, safu za ujumbe asilia
+zinazofunikwa na batch hiyo hufutwa katika muamala huo huo (Issue #383), hivyo
+batch na ufutaji huandikwa pamoja au hubatilishwa pamoja. Ujumbe wa ratiba
+(`cron_name`, kama vikumbusho) na ujumbe wa mwisho wa msaidizi wa mtumiaji
+hubaki kwa sababu bado unasomwa na ukaguzi wa mfumo. Metadata ya coverage
+hubaki, hivyo ujumbe uliofutwa haujirudii kama historia inayosubiri. Shughuli
 za mtumiaji hazibadilishwi. Tengeneza na hesabu maandishi nje ya miamala hiyo;
 baada ya `STALE`, mpigaji anahitaji snapshot mpya kabla ya kuamua kuandika.
 

@@ -58,7 +58,12 @@ its summary text and count while retaining its exact coverage and endpoints.
 The cumulative `compacted_through_batch` boundary records processed batches;
 it does not mean their facts remain in the replacement rollup.
 The new batch, rollup, archival changes and version update commit atomically.
-Original message rows and user activity are unchanged. Generate and count
+Once the batch is stored, the original message rows it covers are deleted in the
+same transaction (Issue #383), so the batch and the deletion commit or roll back
+together. Scheduled messages (`cron_name` set, such as reminders) and the user's
+newest assistant rows are kept because reminder cooldown and state checks still
+read them. Coverage metadata, including compacted batches, is retained, so deleted
+sources stay excluded from pending history. User activity is unchanged. Generate and count
 candidate text outside these persistence transactions; after a stale result,
 a caller needs a fresh snapshot before deciding what to write.
 

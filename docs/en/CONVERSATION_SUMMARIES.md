@@ -19,7 +19,9 @@ The existing policy uses 1,500-character chunks, soft summarization above 25
 pending chunks and hard preparation above 30. These are chunk counts, not message
 row limits. Stored active batch summaries have a combined 75,000-token budget;
 the older-history rollup has a 25,000-token budget. Compaction preserves the latest
-five batches and retains original messages and archived exact coverage records.
+five batches and retains archived exact coverage records. Original messages are
+deleted once the batch summary that covers them is committed; see
+[summary persistence](CONVERSATION_SUMMARY_PERSISTENCE.md).
 Each compaction replaces the rollup using only the selected batch summaries.
 Facts from the previous rollup intentionally leave model context; original
 messages are not used to reconstruct them. Archived coverage still prevents

@@ -297,7 +297,7 @@ async def test_postgres_snapshot_visibility_gaps_ordering_and_user_isolation(
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-async def test_postgres_append_compact_retains_coverage_sources_and_activity(
+async def test_postgres_append_compact_retains_coverage_and_activity(
     summary_pg,
 ):
     factory, _ = summary_pg
@@ -336,9 +336,11 @@ async def test_postgres_append_compact_retains_coverage_sources_and_activity(
         rows = list(
             (await session.execute(select(Message).order_by(Message.id))).scalars()
         )
+        # Issue #383: the summarized originals 1..6 are deleted with their
+        # batches; uncovered rows stay unchanged.
         assert [
             (m.id, m.content, m.is_present_in_conversation, m.created_at) for m in rows
-        ] == archived
+        ] == [row for row in archived if row[0] > 6]
         user_after = await session.get(User, 1)
         assert (user_after.updated_at, user_after.last_message_at) == activity
         compacted = (
@@ -609,3 +611,170 @@ async def test_postgres_failed_compaction_rolls_back_archival_and_rollup(summary
     finally:
         event.remove(engine.sync_engine, "before_cursor_execute", fail_batch_insert)
     assert await db.get_conversation_summary_snapshot(1) == before
+
+
+async def message_ids(factory, user_id=None):
+    async with factory() as session:
+        statement = select(Message.id).order_by(Message.id)
+        if user_id is not None:
+            statement = statement.where(Message.user_id == user_id)
+        return list((await session.execute(statement)).scalars())
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_postgres_commit_deletes_only_exact_covered_sources_of_user(summary_pg):
+    factory, _ = summary_pg
+    await seed(factory)
+    async with factory.begin() as session:
+        session.add_all(
+            [
+                message(16, content="[FLOW_SENT] form"),
+                message(17, role=MessageRole.tool),
+                message(18, role=MessageRole.assistant, tool_calls=[{"id": "call"}]),
+                message(19, is_present_in_conversation=False),
+                message(20, user_id=2),
+                # Same IDs cannot repeat, so give user 2 its own rows.
+                message(23, user_id=2),
+            ]
+        )
+    # Coverage with a gap: 2 stays pending between 1 and 3.
+    assert (
+        await db.commit_conversation_summary(candidate([1, 3, 4]))
+        is db.SummaryWriteResult.COMMITTED
+    )
+    assert await message_ids(factory, 1) == [2, *range(5, 20)]
+    assert await message_ids(factory, 2) == [20, 23]
+    snapshot = await db.get_conversation_summary_snapshot(1)
+    assert snapshot.covered_message_ids == frozenset({1, 3, 4})
+    assert [s.id for s in snapshot.pending_sources] == [2, *range(5, 16)]
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_postgres_commit_keeps_scheduled_and_newest_assistant_rows(summary_pg):
+    factory, _ = summary_pg
+    await seed(factory)
+    from app.database.enums import MessageCronName
+
+    async with factory.begin() as session:
+        session.add_all(
+            [
+                message(
+                    16,
+                    role=MessageRole.assistant,
+                    content="Friendly reminder",
+                    cron_name=MessageCronName.send_reminder_messages_cron,
+                ),
+                message(17, role=MessageRole.assistant, content="Older reply"),
+                message(18, role=MessageRole.assistant, content="Newest reply"),
+            ]
+        )
+    assert (
+        await db.commit_conversation_summary(candidate([1, 16, 17, 18]))
+        is db.SummaryWriteResult.COMMITTED
+    )
+    remaining = await message_ids(factory, 1)
+    assert 1 not in remaining and 17 not in remaining
+    assert 16 in remaining  # reminder rows drive the reminder cooldown
+    assert 18 in remaining  # newest assistant row drives state checks
+    latest = await db.get_latest_user_message_by_role(1, MessageRole.assistant)
+    assert latest is not None and latest.id == 18
+    snapshot = await db.get_conversation_summary_snapshot(1)
+    assert snapshot.covered_message_ids == frozenset({1, 16, 17, 18})
+    assert not {16, 18}.intersection(s.id for s in snapshot.pending_sources)
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize("existing", [False, True])
+async def test_postgres_stale_write_deletes_nothing(summary_pg, existing):
+    factory, _ = summary_pg
+    await seed(factory)
+    if existing:
+        await db.commit_conversation_summary(candidate([1]))
+    before = await message_ids(factory)
+    snapshot = await db.get_conversation_summary_snapshot(1)
+    stale_version = 0 if snapshot.version is None else snapshot.version + 5
+    if not existing:
+        # A first writer with an expected version cannot match a missing state.
+        stale_version = 3
+    result = await db.commit_conversation_summary(
+        candidate(
+            [2, 3],
+            version=stale_version,
+            sequence=snapshot.next_sequence_number,
+        )
+    )
+    assert result is db.SummaryWriteResult.STALE
+    assert await message_ids(factory) == before
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_postgres_invalid_write_deletes_nothing(summary_pg):
+    factory, _ = summary_pg
+    await seed(factory)
+    before = await message_ids(factory)
+    with pytest.raises(ValueError):
+        await db.commit_conversation_summary(candidate([1, 99]))
+    with pytest.raises(ValueError):
+        await db.commit_conversation_summary(candidate([1], sequence=4))
+    assert await message_ids(factory) == before
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_postgres_failure_after_deletion_restores_sources(summary_pg):
+    factory, engine = summary_pg
+    await seed(factory)
+    before_snapshot = await db.get_conversation_summary_snapshot(1)
+    before = await message_ids(factory)
+
+    def fail_delete(conn, cursor, statement, parameters, context, executemany):
+        if statement.startswith("DELETE FROM messages"):
+            raise RuntimeError("induced failure after deletion")
+
+    event.listen(engine.sync_engine, "after_cursor_execute", fail_delete)
+    try:
+        with pytest.raises(RuntimeError, match="induced failure after deletion"):
+            await db.commit_conversation_summary(candidate([1, 2, 3]))
+    finally:
+        event.remove(engine.sync_engine, "after_cursor_execute", fail_delete)
+    assert await message_ids(factory) == before
+    assert await db.get_conversation_summary_snapshot(1) == before_snapshot
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_postgres_deleted_sources_stay_covered_for_later_batches(summary_pg):
+    factory, _ = summary_pg
+    await seed(factory)
+    assert (
+        await db.commit_conversation_summary(candidate([1, 2]))
+        is db.SummaryWriteResult.COMMITTED
+    )
+    snapshot = await db.get_conversation_summary_snapshot(1)
+    assert (
+        await db.commit_conversation_summary(
+            candidate(
+                [3, 4],
+                version=snapshot.version,
+                sequence=snapshot.next_sequence_number,
+            )
+        )
+        is db.SummaryWriteResult.COMMITTED
+    )
+    # A retry that names already summarized, now deleted sources is rejected.
+    snapshot = await db.get_conversation_summary_snapshot(1)
+    with pytest.raises(ValueError):
+        await db.commit_conversation_summary(
+            candidate(
+                [1, 2],
+                version=snapshot.version,
+                sequence=snapshot.next_sequence_number,
+            )
+        )
+    assert snapshot.covered_message_ids == frozenset({1, 2, 3, 4})
+    assert snapshot.next_sequence_number == 3
+    assert await message_ids(factory, 1) == list(range(5, 16))

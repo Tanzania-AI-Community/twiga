@@ -204,6 +204,10 @@ async def get_conversation_summary_snapshot(
 async def commit_conversation_summary(candidate: SummaryUpdate) -> SummaryWriteResult:
     """CAS append and optional prefix compaction in one transaction; no LLM calls.
 
+    Once the batch is stored, the original rows it covers are deleted in the
+    same transaction, except scheduled messages and the newest assistant row
+    (see ``_delete_summarized_sources``).
+
     Invalid plans raise ValueError; database failures propagate after rollback.
     Only an expected-version conflict returns STALE. Token counts must have been
     computed on the complete final text by the model-compatible service counter.
@@ -281,6 +285,9 @@ async def commit_conversation_summary(candidate: SummaryUpdate) -> SummaryWriteR
                         Message.id.in_(selected_ids),
                     )
                     .order_by(Message.created_at, Message.id)
+                    # Lock the sources so they cannot change between validation
+                    # and deletion of the summarized rows.
+                    .with_for_update()
                 )
             )
             .scalars()
@@ -339,7 +346,63 @@ async def commit_conversation_summary(candidate: SummaryUpdate) -> SummaryWriteR
             )
         )
         await session.flush()
+        await _delete_summarized_sources(session, candidate.user_id, messages)
+        await session.flush()
     return SummaryWriteResult.COMMITTED
+
+
+async def _delete_summarized_sources(
+    session, user_id: int, sources: list[Message]
+) -> None:
+    """Delete the original rows a newly stored batch summary replaces (Issue #383).
+
+    Runs inside the summary transaction, so the batch and the deletion commit or
+    roll back together. Two kinds of covered rows are kept because operational
+    readers still depend on them:
+
+    - scheduled messages (``cron_name`` set), such as reminders, whose latest
+      timestamp drives the reminder cooldown;
+    - the user's newest assistant row, which state, onboarding and profile
+      checks read with ``get_latest_user_message_by_role``.
+    """
+    # get_latest_user_message_by_role orders by created_at only, so keep every
+    # assistant row that shares the newest assistant timestamp.
+    newest_assistant_at = (
+        await session.execute(
+            select(func.max(Message.created_at)).where(
+                Message.user_id == user_id,
+                Message.role == enums.MessageRole.assistant,
+            )
+        )
+    ).scalar_one_or_none()
+    deletable_ids = [
+        source.id
+        for source in sources
+        if source.cron_name is None
+        and not (
+            source.role == enums.MessageRole.assistant
+            and source.created_at == newest_assistant_at
+        )
+    ]
+    if not deletable_ids:
+        return
+
+    delete_ids = select(
+        cast(func.json_array_elements_text(cast(deletable_ids, JSON)), Integer)
+    )
+    deleted_ids = set(
+        (
+            await session.execute(
+                delete(Message)
+                .where(Message.user_id == user_id, Message.id.in_(delete_ids))
+                .returning(Message.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if deleted_ids != set(deletable_ids):
+        raise ValueError("Summarized source deletion did not match coverage")
 
 
 # TODO: Add custom Exceptions for better error handling
